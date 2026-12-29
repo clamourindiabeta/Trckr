@@ -10,10 +10,15 @@ import {
   removeDeviceSubscriptionAction,
 } from "@/lib/data/push-actions";
 import {
+  checkNotificationPermission,
   detectBrowserNotificationCapability,
   getCurrentBrowserPushEndpoint,
+  isNativeNotificationPlatform,
+  requestNotificationPermission,
+  sendTestNotification,
   subscribeBrowserToPush,
   unsubscribeBrowserFromPush,
+  type NotificationPermissionStatus,
 } from "@/lib/notifications";
 import { cn } from "@/lib/utils/cn";
 import type {
@@ -109,6 +114,9 @@ export function NotificationPreferencesPanel({
   const [permissionOverride, setPermissionOverride] = useState<
     BrowserNotificationCapability["permission"] | null
   >(null);
+  const [nativePermStatus, setNativePermStatus] =
+    useState<NotificationPermissionStatus>("prompt");
+  const [isNativeApp, setIsNativeApp] = useState(false);
   const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null);
   const [devices, setDevices] = useState<ConnectedDeviceSummary[]>([]);
   const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null);
@@ -125,8 +133,12 @@ export function NotificationPreferencesPanel({
     getClientCapability,
     getServerCapability,
   );
-  const effectivePermission = permissionOverride ?? baseCapability.permission;
-  const connected = isSubscribed && effectivePermission === "granted";
+  const effectivePermission: NotificationPermissionStatus | "unsupported" = isNativeApp
+    ? nativePermStatus
+    : permissionOverride ?? baseCapability.permission;
+  const connected = isNativeApp
+    ? nativePermStatus === "granted"
+    : isSubscribed && effectivePermission === "granted";
 
   const refreshDevices = useCallback(async () => {
     const res = await listConnectedDevicesAction();
@@ -135,6 +147,23 @@ export function NotificationPreferencesPanel({
 
   useEffect(() => {
     let active = true;
+    const native = isNativeNotificationPlatform();
+    const syncNativeStatus = () => {
+      if (native) {
+        setIsNativeApp(true);
+        void checkNotificationPermission().then((st) => {
+          if (active) setNativePermStatus(st);
+        });
+      }
+    };
+    const initTimer = window.setTimeout(syncNativeStatus, 0);
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && native) {
+        syncNativeStatus();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
     void getCurrentBrowserPushEndpoint().then((endpoint) => {
       if (active) setCurrentEndpoint(endpoint);
     });
@@ -143,6 +172,8 @@ export function NotificationPreferencesPanel({
     });
     return () => {
       active = false;
+      window.clearTimeout(initTimer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
@@ -152,6 +183,20 @@ export function NotificationPreferencesPanel({
     setSubSuccess(null);
     setSubBusy(true);
     try {
+      if (isNativeNotificationPlatform()) {
+        const perm = await requestNotificationPermission();
+        setNativePermStatus(perm);
+        if (perm === "granted") {
+          onPushChange(true);
+          setSubSuccess("Native notifications enabled for Aura.");
+        } else if (perm === "denied") {
+          setSubNotice(
+            "Enable in Phone Settings → Apps → Aura → Permissions → Notifications.",
+          );
+        }
+        return;
+      }
+
       const subResult = await subscribeBrowserToPush(vapidPublicKey);
       if (!subResult.ok) {
         if (subResult.reason === "denied") {
@@ -233,6 +278,16 @@ export function NotificationPreferencesPanel({
     setSubNotice(null);
     setSubSuccess(null);
     try {
+      if (isNativeNotificationPlatform()) {
+        const nativeRes = await sendTestNotification();
+        if (!nativeRes.ok) {
+          setSubNotice(nativeRes.error);
+        } else {
+          setSubSuccess("Test notification scheduled — check your notification shade.");
+        }
+        return;
+      }
+
       const res = await fetch("/api/push/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -316,62 +371,112 @@ export function NotificationPreferencesPanel({
               ✦
             </span>
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-ink">
-                {connected
-                  ? "Push notifications are active and connected"
-                  : effectivePermission === "denied"
-                    ? "Notifications are blocked in your browser"
-                    : !baseCapability.supported
-                      ? "Push notifications unavailable on this browser"
-                      : effectivePermission === "granted"
-                        ? "Ready to connect this device"
-                        : "Turn on gentle background reminders"}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-ink">
+                  {connected
+                    ? isNativeApp
+                      ? "Notifications are active on this device"
+                      : "Push notifications are active and connected"
+                    : effectivePermission === "denied"
+                      ? isNativeApp
+                        ? "Notifications are not allowed"
+                        : "Notifications are blocked in your browser"
+                      : !isNativeApp && !baseCapability.supported
+                        ? "Push notifications unavailable on this browser"
+                        : effectivePermission === "granted"
+                          ? "Ready to connect this device"
+                          : "Turn on gentle background reminders"}
+                </p>
+                <span
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-[10px] font-semibold",
+                    effectivePermission === "granted"
+                      ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80"
+                      : effectivePermission === "denied"
+                        ? "bg-danger-bg text-danger ring-1 ring-danger/25"
+                        : "bg-divider/55 text-muted",
+                  )}
+                >
+                  {effectivePermission === "granted"
+                    ? "Allowed"
+                    : effectivePermission === "denied"
+                      ? "Not allowed"
+                      : "Ask every time"}
+                </span>
+              </div>
               <p className="mt-0.5 text-xs text-muted">
                 {connected
                   ? "Receiving morning briefings, habit reminders, and reflection alerts."
                   : effectivePermission === "denied"
-                    ? "Allow notifications for this site in your browser settings to re-enable alerts."
-                    : !baseCapability.supported
+                    ? isNativeApp
+                      ? "Enable in Phone Settings → Apps → Aura → Permissions → Notifications."
+                      : "Allow notifications for this site in your browser settings to re-enable alerts."
+                    : !isNativeApp && !baseCapability.supported
                       ? "On iPhone or iPad (iOS 16.4+), add Aura to your Home Screen first."
-                      : !vapidPublicKey
+                      : !isNativeApp && !vapidPublicKey
                         ? "Set NEXT_PUBLIC_VAPID_PUBLIC_KEY on the server to enable device registration."
-                        : "Get morning briefings, habit nudges, and evening reflections even when the tab is closed."}
+                        : "Get morning briefings, habit nudges, and evening reflections even when the app is closed."}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-            {baseCapability.supported && effectivePermission !== "denied" ? (
-              connected ? (
+            {isNativeApp ? (
+              effectivePermission !== "granted" ? (
                 <button
                   type="button"
                   disabled={disabled || subBusy}
-                  onClick={() => void handleDisableDevice()}
-                  className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
+                  onClick={() => void handleEnableDevice()}
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-50 cursor-pointer"
                 >
-                  {subBusy ? "Updating…" : "Disable reminders"}
+                  {subBusy ? "Requesting…" : "Enable Notifications"}
                 </button>
               ) : (
                 <button
                   type="button"
-                  disabled={disabled || subBusy || !vapidPublicKey}
-                  onClick={() => void handleEnableDevice()}
-                  className="inline-flex min-h-[38px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-50 cursor-pointer"
+                  disabled={disabled || testBusy}
+                  onClick={() => void handleSendTestPush()}
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
                 >
-                  {subBusy ? "Connecting…" : "Turn on reminders"}
+                  {testBusy ? "Sending…" : "Send Test Notification"}
                 </button>
               )
-            ) : null}
+            ) : (
+              <>
+                {baseCapability.supported && effectivePermission !== "denied" ? (
+                  connected ? (
+                    <button
+                      type="button"
+                      disabled={disabled || subBusy}
+                      onClick={() => void handleDisableDevice()}
+                      className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
+                    >
+                      {subBusy ? "Updating…" : "Disable reminders"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={disabled || subBusy || !vapidPublicKey}
+                      onClick={() => void handleEnableDevice()}
+                      className="inline-flex min-h-[38px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-50 cursor-pointer"
+                    >
+                      {subBusy ? "Connecting…" : "Enable Notifications"}
+                    </button>
+                  )
+                ) : null}
 
-            <button
-              type="button"
-              disabled={disabled || testBusy}
-              onClick={() => void handleSendTestPush()}
-              className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
-            >
-              {testBusy ? "Sending…" : "Test push"}
-            </button>
+                {effectivePermission === "granted" ? (
+                  <button
+                    type="button"
+                    disabled={disabled || testBusy}
+                    onClick={() => void handleSendTestPush()}
+                    className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
+                  >
+                    {testBusy ? "Sending…" : "Send Test Notification"}
+                  </button>
+                ) : null}
+              </>
+            )}
           </div>
         </div>
 

@@ -45,3 +45,13 @@ export {
   shouldDisableSubscriptionForStatus,
   type PushPayload,
 } from "./push-payload";
+export {
+  AURA_REMINDERS_CHANNEL_ID,
+  checkNotificationPermission,
+  isNativeNotificationPlatform,
+  requestNotificationPermission,
+  scheduleNotification,
+  sendTestNotification,
+  type NotificationPermissionStatus,
+  type ScheduleNotificationOptions,
+} from "./native";

@@ -19,6 +19,12 @@ import {
   type GardenWeather,
 } from "@/lib/year-garden/growth-3d";
 import {
+  checkLocationPermission,
+  isNativeLocationPlatform,
+  requestLocationPermission,
+  type LocationPermissionStatus,
+} from "@/lib/year-garden/geolocation";
+import {
   fetchLiveLocalWeather,
   type LiveWeatherSnapshot,
 } from "@/lib/year-garden/weather";
@@ -76,6 +82,8 @@ export function YearGardenExperience({
   const [liveMode, setLiveMode] = useState(true);
   const [liveWeather, setLiveWeather] = useState<LiveWeatherSnapshot | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
+  const [locationPerm, setLocationPerm] = useState<LocationPermissionStatus | null>(null);
+  const [requestingLocation, setRequestingLocation] = useState(false);
 
   const [weather, setWeather] = useState<GardenWeather>("sunny");
   const [timeOfDay, setTimeOfDay] = useState<GardenTimeOfDay>("afternoon");
@@ -130,6 +138,8 @@ export function YearGardenExperience({
   const syncLiveWeather = async (forceRefresh = false) => {
     setWeatherLoading(true);
     const res = await fetchLiveLocalWeather({ forceRefresh });
+    const perm = await checkLocationPermission();
+    setLocationPerm(perm);
     setWeatherLoading(false);
     if (!res.ok) {
       setLiveMode(false);
@@ -142,16 +152,53 @@ export function YearGardenExperience({
     setTimeOfDay(res.data.gardenTime);
   };
 
+  const handleEnableLocation = async () => {
+    if (requestingLocation) return;
+    setRequestingLocation(true);
+    try {
+      const next = await requestLocationPermission();
+      setLocationPerm(next);
+      if (next === "granted") {
+        show({ message: "Location enabled — syncing live weather.", tone: "success" });
+        await syncLiveWeather(true);
+      } else if (next === "denied") {
+        show({
+          message: isNativeLocationPlatform()
+            ? "Enable Location in Phone Settings → Apps → Aura → Permissions → Location."
+            : "Allow Location in your browser site settings to enable live weather.",
+          tone: "error",
+        });
+      }
+    } finally {
+      setRequestingLocation(false);
+    }
+  };
+
   useEffect(() => {
     let active = true;
-    void fetchLiveLocalWeather().then((res) => {
-      if (!active || !res.ok) return;
-      setLiveWeather(res.data);
-      setWeather(res.data.gardenWeather);
-      setTimeOfDay(res.data.gardenTime);
-    });
+    const refreshPermAndWeather = () => {
+      void checkLocationPermission().then((perm) => {
+        if (!active) return;
+        setLocationPerm(perm);
+        if (perm === "granted") {
+          void fetchLiveLocalWeather().then((res) => {
+            if (!active || !res.ok) return;
+            setLiveWeather(res.data);
+            setLiveMode(true);
+            setWeather(res.data.gardenWeather);
+            setTimeOfDay(res.data.gardenTime);
+          });
+        }
+      });
+    };
+    refreshPermAndWeather();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshPermAndWeather();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
@@ -409,6 +456,47 @@ export function YearGardenExperience({
           </button>
         </div>
       )}
+
+      {/* Inline Enable Location prompt when permission is not granted */}
+      {locationPerm && locationPerm !== "granted" ? (
+        <div
+          data-garden-glass="true"
+          className={cn(
+            "pointer-events-auto relative z-20 flex w-full flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 shadow-sm backdrop-blur-xl",
+            isNightScene
+              ? "border-white/15 bg-black/55 text-stone-100"
+              : "border-white/60 bg-[var(--card)]/82 text-ink",
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold">
+              {locationPerm === "denied"
+                ? "Location access is off"
+                : "Sync live local weather in your garden"}
+            </p>
+            <p
+              className={cn(
+                "text-[11px]",
+                isNightScene ? "text-stone-300" : "text-muted",
+              )}
+            >
+              {locationPerm === "denied"
+                ? isNativeLocationPlatform()
+                  ? "Enable Location in Phone Settings → Apps → Aura → Permissions → Location."
+                  : "Allow Location in your browser site settings to sync sky and weather."
+                : "Aura uses your location solely to match the sky, rain, and lighting to your city."}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={requestingLocation}
+            onClick={() => void handleEnableLocation()}
+            className="inline-flex min-h-[34px] shrink-0 items-center whitespace-nowrap rounded-full bg-[var(--accent-primary)] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-55 cursor-pointer"
+          >
+            {requestingLocation ? "Enabling…" : "Enable Location"}
+          </button>
+        </div>
+      ) : null}
 
       {viewMode === "3d" ? (
         <div className="pointer-events-none relative z-20 flex w-full max-w-full flex-1 flex-col justify-between gap-3">

@@ -1,16 +1,118 @@
 import { Capacitor } from "@capacitor/core";
 import { Geolocation } from "@capacitor/geolocation";
 
+export type LocationPermissionStatus = "granted" | "denied" | "prompt";
+
 export type CoordinatesResult =
   | { ok: true; latitude: number; longitude: number }
   | { ok: false; reason: "denied" | "unavailable"; error: string };
 
 const NATIVE_DENIED_MESSAGE =
-  "Location permission is denied. Enable Location for Aura in your device settings to sync live weather.";
+  "Location permission is denied. Enable Location in Phone Settings → Apps → Aura → Permissions → Location.";
 const WEB_DENIED_MESSAGE =
-  "Location permission is blocked. Allow Location in your browser settings to sync live weather.";
+  "Location permission is blocked. Allow Location in your browser site settings to sync live weather.";
 const UNAVAILABLE_MESSAGE =
   "Could not determine your location right now. Using manual weather mode.";
+
+export function isNativeLocationPlatform(): boolean {
+  return Capacitor.isNativePlatform();
+}
+
+function normalizeCapacitorStatus(status: {
+  location: string;
+  coarseLocation: string;
+}): LocationPermissionStatus {
+  if (status.location === "granted" || status.coarseLocation === "granted") {
+    return "granted";
+  }
+  if (status.location === "denied" && status.coarseLocation === "denied") {
+    return "denied";
+  }
+  if (status.location === "prompt-with-rationale" || status.coarseLocation === "prompt-with-rationale") {
+    return "prompt";
+  }
+  if (status.location === "denied" || status.coarseLocation === "denied") {
+    return "denied";
+  }
+  return "prompt";
+}
+
+/**
+ * Checks current location permission status across both native Capacitor
+ * (`@capacitor/geolocation`) and web browsers (`navigator.permissions`).
+ */
+export async function checkLocationPermission(): Promise<LocationPermissionStatus> {
+  if (typeof window === "undefined") return "prompt";
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const status = await Geolocation.checkPermissions();
+      return normalizeCapacitorStatus(status);
+    } catch {
+      return "prompt";
+    }
+  }
+
+  if (!("geolocation" in navigator)) {
+    return "denied";
+  }
+
+  try {
+    if ("permissions" in navigator && typeof navigator.permissions?.query === "function") {
+      const perm = await navigator.permissions.query({
+        name: "geolocation" as PermissionName,
+      });
+      if (perm.state === "granted" || perm.state === "denied") {
+        return perm.state;
+      }
+      return "prompt";
+    }
+  } catch {
+    // Fallback for browsers (like older Safari) that don't support Permissions API for geolocation.
+  }
+
+  return "prompt";
+}
+
+/**
+ * Requests location permission natively via `@capacitor/geolocation` or by
+ * invoking `navigator.geolocation.getCurrentPosition()` on web browsers.
+ */
+export async function requestLocationPermission(): Promise<LocationPermissionStatus> {
+  if (typeof window === "undefined") return "prompt";
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const requested = await Geolocation.requestPermissions();
+      return normalizeCapacitorStatus(requested);
+    } catch {
+      return "denied";
+    }
+  }
+
+  if (!("geolocation" in navigator)) {
+    return "denied";
+  }
+
+  return new Promise<LocationPermissionStatus>((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      () => resolve("granted"),
+      (err) => {
+        if (err.code === 1) {
+          resolve("denied");
+        } else {
+          // Timeout / position unavailable doesn't necessarily mean permission denied.
+          void checkLocationPermission().then(resolve);
+        }
+      },
+      {
+        enableHighAccuracy: false,
+        timeout: 8000,
+        maximumAge: 15 * 60 * 1000,
+      },
+    );
+  });
+}
 
 /**
  * Resolves device coordinates using `@capacitor/geolocation` on native Android/iOS
@@ -26,15 +128,11 @@ export async function getCurrentCoordinates(options?: {
 
   if (Capacitor.isNativePlatform()) {
     try {
-      let status = await Geolocation.checkPermissions();
-      const isGranted = (s: { location: string; coarseLocation: string }) =>
-        s.location === "granted" || s.coarseLocation === "granted";
-
-      if (!isGranted(status)) {
-        status = await Geolocation.requestPermissions();
+      let status = normalizeCapacitorStatus(await Geolocation.checkPermissions());
+      if (status !== "granted") {
+        status = normalizeCapacitorStatus(await Geolocation.requestPermissions());
       }
-
-      if (!isGranted(status)) {
+      if (status !== "granted") {
         return {
           ok: false,
           reason: "denied",

@@ -36,6 +36,12 @@ import {
 } from "@/lib/health/nutrition-planner";
 import { normalizeNotificationPreferences } from "@/lib/notifications";
 import { isPlatformBiometricAvailable } from "@/lib/resources/webauthn-client";
+import {
+  checkLocationPermission,
+  isNativeLocationPlatform,
+  requestLocationPermission,
+  type LocationPermissionStatus,
+} from "@/lib/year-garden/geolocation";
 import { cn } from "@/lib/utils/cn";
 import {
   applyPaletteToDocument,
@@ -279,15 +285,71 @@ export function SettingsClient({
   const [savedSnapshot, setSavedSnapshot] = useState<string>(() => buildSnapshot());
   const isDirty = buildSnapshot() !== savedSnapshot;
 
+  const [locationStatus, setLocationStatus] = useState<LocationPermissionStatus>("prompt");
+  const [checkingLocation, setCheckingLocation] = useState(false);
+  const [requestingLocation, setRequestingLocation] = useState(false);
+
   useEffect(() => {
     let active = true;
     void isPlatformBiometricAvailable().then((avail) => {
       if (active) setBioAvailable(avail);
     });
+    const syncPerm = () => {
+      void checkLocationPermission().then((status) => {
+        if (active) setLocationStatus(status);
+      });
+    };
+    syncPerm();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncPerm();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
+
+  const handleRefreshLocation = async () => {
+    if (checkingLocation) return;
+    setCheckingLocation(true);
+    try {
+      const next = await checkLocationPermission();
+      setLocationStatus(next);
+      show({
+        message:
+          next === "granted"
+            ? "Location access is allowed."
+            : next === "denied"
+              ? "Location access is currently not allowed."
+              : "Location will ask when needed.",
+        tone: next === "granted" ? "success" : "neutral",
+      });
+    } finally {
+      setCheckingLocation(false);
+    }
+  };
+
+  const handleAllowLocation = async () => {
+    if (requestingLocation) return;
+    setRequestingLocation(true);
+    try {
+      const next = await requestLocationPermission();
+      setLocationStatus(next);
+      if (next === "granted") {
+        show({ message: "Location enabled for live weather.", tone: "success" });
+      } else if (next === "denied") {
+        show({
+          message: isNativeLocationPlatform()
+            ? "Enable Location in Phone Settings → Apps → Aura → Permissions → Location."
+            : "Enable Location in your browser site settings.",
+          tone: "error",
+        });
+      }
+    } finally {
+      setRequestingLocation(false);
+    }
+  };
 
   const healthPreview = useMemo(
     () => calculateNutritionTargets(bodyStats, 0),
@@ -1085,6 +1147,80 @@ export function SettingsClient({
                 <option value="15">15 minutes of inactivity</option>
                 <option value="30">30 minutes of inactivity</option>
               </select>
+            </div>
+          </section>
+
+          {/* CARD 5B: LOCATION PERMISSION */}
+          <section
+            id="settings-location"
+            className="scroll-mt-6 flex flex-col gap-4 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg)] p-6 shadow-[var(--shadow-1)] backdrop-blur-xl"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-heading text-xl font-medium text-ink">
+                  Location Permission
+                </h2>
+                <p className="text-xs text-muted">
+                  Powers live local weather and sky ambiance inside your 3D Year Garden.
+                </p>
+              </div>
+              <span
+                className={cn(
+                  "rounded-full px-3 py-1 text-[11px] font-semibold",
+                  locationStatus === "granted"
+                    ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80"
+                    : locationStatus === "denied"
+                      ? "bg-danger-bg text-danger ring-1 ring-danger/25"
+                      : "bg-divider/55 text-muted",
+                )}
+              >
+                {locationStatus === "granted"
+                  ? "Allowed"
+                  : locationStatus === "denied"
+                    ? "Not allowed"
+                    : "Ask every time"}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-divider/60 bg-paper/70 p-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-ink">
+                  {locationStatus === "granted"
+                    ? "Live weather sync is active"
+                    : locationStatus === "denied"
+                      ? "Location access is blocked"
+                      : "Allow location for live weather"}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                  {locationStatus === "denied"
+                    ? isNativeLocationPlatform()
+                      ? "To enable permanently, open Phone Settings → Apps → Aura → Permissions → Location."
+                      : "To enable permanently, allow Location in your browser site settings, then tap Allow Location."
+                    : locationStatus === "granted"
+                      ? "You can revoke location permission anytime from your device or browser settings."
+                      : "Coordinates are only used on-device to fetch local weather from Open-Meteo."}
+                </p>
+              </div>
+
+              {locationStatus === "granted" ? (
+                <button
+                  type="button"
+                  disabled={checkingLocation}
+                  onClick={() => void handleRefreshLocation()}
+                  className="inline-flex min-h-[40px] shrink-0 items-center rounded-full border border-divider bg-surface px-4 text-xs font-semibold text-ink transition hover:border-sage/50 disabled:opacity-55 cursor-pointer"
+                >
+                  {checkingLocation ? "Checking…" : "Refresh status"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={requestingLocation}
+                  onClick={() => void handleAllowLocation()}
+                  className="inline-flex min-h-[40px] shrink-0 items-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-55 cursor-pointer"
+                >
+                  {requestingLocation ? "Requesting…" : "Allow Location"}
+                </button>
+              )}
             </div>
           </section>
 
