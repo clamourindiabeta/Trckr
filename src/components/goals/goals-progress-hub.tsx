@@ -228,11 +228,11 @@ export function GoalsProgressHub({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
             <div
               role="tablist"
               aria-label="Filter goals by status"
-              className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-[var(--divider)]/70 bg-[var(--paper)]/80 p-1 scrollbar-none"
+              className="flex w-full items-center justify-between gap-0.5 rounded-full border border-[var(--divider)]/70 bg-[var(--paper)]/80 p-1 sm:w-auto sm:gap-1"
             >
               {FILTER_OPTIONS.map((opt) => {
                 const selected = filter === opt.id;
@@ -244,7 +244,7 @@ export function GoalsProgressHub({
                     aria-selected={selected}
                     onClick={() => onFilterChange(opt.id)}
                     className={cn(
-                      "relative min-h-[38px] shrink-0 rounded-full px-3 text-xs font-semibold transition cursor-pointer",
+                      "relative flex min-h-[36px] flex-auto min-w-0 items-center justify-center whitespace-nowrap rounded-full px-1.5 py-1.5 text-center text-[11px] font-semibold transition sm:min-h-[38px] sm:flex-none sm:px-3.5 sm:text-xs cursor-pointer",
                       selected ? "text-white" : "text-[var(--muted)] hover:text-[var(--ink)]",
                     )}
                   >
@@ -255,7 +255,7 @@ export function GoalsProgressHub({
                         className="absolute inset-0 rounded-full bg-[var(--accent-primary)] shadow-[var(--shadow-1)]"
                       />
                     ) : null}
-                    <span className="relative z-10">{opt.label}</span>
+                    <span className="relative z-10 whitespace-nowrap">{opt.label}</span>
                   </button>
                 );
               })}
@@ -265,7 +265,7 @@ export function GoalsProgressHub({
               aria-label="Progress hub view"
               value={hubView}
               onChange={(e) => setHubView(e.target.value as HubViewMode)}
-              className="min-h-[40px] rounded-full border border-[var(--divider)] bg-[var(--paper)] px-3.5 text-xs font-semibold text-[var(--ink)] outline-none cursor-pointer"
+              className="min-h-[40px] w-full rounded-full border border-[var(--divider)] bg-[var(--paper)] px-3.5 text-xs font-semibold text-[var(--ink)] outline-none sm:w-auto cursor-pointer"
             >
               <option value="overall">View: Overall</option>
               <option value="milestones">View: Milestones</option>
