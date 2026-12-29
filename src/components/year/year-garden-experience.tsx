@@ -79,7 +79,7 @@ export function YearGardenExperience({
   const [cameraMode, setCameraMode] = useState<GardenCameraMode>("orbit");
   const [exploreMode, setExploreMode] = useState(false);
   const [selectedMonthIndex, setSelectedMonthIndex] = useState<number | null>(null);
-  const [wateringActive, setWateringActive] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
   const [resetSignal, setResetSignal] = useState(0);
   const [selfieFocusSignal, setSelfieFocusSignal] = useState(0);
   const [zoomCommand, setZoomCommand] = useState<{ seq: number; delta: number }>({
@@ -171,12 +171,6 @@ export function YearGardenExperience({
     0,
   );
 
-  const handleWaterGarden = () => {
-    setWateringActive(true);
-    show({ message: "Watering all 12 monthly terrace beds…", tone: "success" });
-    setTimeout(() => setWateringActive(false), 4000);
-  };
-
   return (
     <div
       className={cn(
@@ -199,7 +193,7 @@ export function YearGardenExperience({
             timeOfDay={timeOfDay}
             cameraMode={cameraMode}
             exploreMode={exploreMode}
-            wateringActive={wateringActive}
+            wateringActive={false}
             selectedMonthIndex={selectedMonthIndex}
             resetSignal={resetSignal}
             selfieFocusSignal={selfieFocusSignal}
@@ -210,153 +204,213 @@ export function YearGardenExperience({
         </div>
       ) : null}
 
-      {/* Slim Single-Row Frosted Glass Header Pill (~54px tall, stops blocking sky & cliff!) */}
-      <header
-        data-garden-glass="true"
-        className={cn(
-          "pointer-events-auto relative z-20 flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[20px] border px-3.5 py-2 shadow-[0_6px_22px_rgba(31,38,135,0.08)] backdrop-blur-xl sm:px-4",
-          isNightScene
-            ? "border-white/15 bg-black/50 text-stone-100"
-            : "border-white/55 bg-[var(--card)]/72 text-ink",
-        )}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h1
-            className={cn(
-              "font-heading text-xl font-medium tracking-tight",
-              isNightScene ? "text-white" : "text-ink",
-            )}
-          >
-            Year garden
-          </h1>
-          <div
-            className={cn(
-              "inline-flex h-[32px] items-center gap-0.5 rounded-full border px-0.5",
-              isNightScene
-                ? "border-white/20 bg-white/15 text-white"
-                : "border-white/45 bg-[var(--card)]/55 text-ink",
-            )}
-          >
-            <IconButton
-              aria-label="Previous year"
-              variant="ghost"
-              onClick={() => router.push(`${routeBase}?year=${data.year - 1}`)}
-              className={cn(
-                "h-7 w-7 min-h-0 rounded-full p-0",
-                isNightScene
-                  ? "text-white hover:bg-white/15 hover:text-white"
-                  : "text-ink/80 hover:text-ink",
-              )}
-              icon={
-                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
-                  <path d="M12.5 5L7.5 10L12.5 15" />
-                </svg>
-              }
-            />
-            <span
-              className={cn(
-                "px-1.5 tabular-nums text-xs font-semibold",
-                isNightScene ? "text-white" : "text-ink",
-              )}
-            >
-              {data.year}
-            </span>
-            <IconButton
-              aria-label="Next year"
-              variant="ghost"
-              disabled={data.year >= data.currentYear}
-              onClick={() => router.push(`${routeBase}?year=${data.year + 1}`)}
-              className={cn(
-                "h-7 w-7 min-h-0 rounded-full p-0",
-                isNightScene
-                  ? "text-white hover:bg-white/15 hover:text-white disabled:text-white/40"
-                  : "text-ink/80 hover:text-ink",
-              )}
-              icon={
-                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
-                  <path d="M7.5 5L12.5 10L7.5 15" />
-                </svg>
-              }
-            />
-          </div>
-          <span
-            className={cn(
-              "hidden items-center gap-1.5 tabular-nums text-[11px] laptop:inline-flex",
-              isNightScene ? "text-white/75" : "text-ink/75",
-            )}
-          >
-            <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.totalHabitsDone + data.totalTasksDone}</strong> finished</span>
-            <span aria-hidden="true">·</span>
-            <span><strong className={isNightScene ? "text-white" : "text-ink"}>{plantedDays}</strong> planted</span>
-            <span aria-hidden="true">·</span>
-            <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.flowerDays}</strong> bloom</span>
-            <span aria-hidden="true">·</span>
-            <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.streaks?.bestStreak ?? 0}</strong> streak</span>
-          </span>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <div
-            role="group"
-            aria-label="Garden view mode"
-            className={cn(
-              "inline-flex rounded-full p-0.5",
-              isNightScene ? "border border-white/15 bg-white/12" : "bg-divider/40",
-            )}
-          >
-            {(
-              [
-                { id: "3d", label: "3D" },
-                { id: "2d", label: "2D" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={viewMode === opt.id}
-                disabled={opt.id === "3d" && !webGLReady}
-                onClick={() => setViewMode(opt.id)}
+      {/* Collapsible Year Garden header card (or tiny "Show controls" pill when hidden) */}
+      {controlsVisible || viewMode !== "3d" ? (
+        <header
+          data-garden-glass="true"
+          className={cn(
+            "pointer-events-auto relative z-20 flex w-full max-w-full min-w-0 flex-col gap-2.5 rounded-[20px] border px-3.5 py-2.5 shadow-[0_6px_22px_rgba(31,38,135,0.08)] backdrop-blur-xl transition-all duration-200 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-3 sm:gap-y-2 sm:px-4 sm:py-2",
+            isNightScene
+              ? "border-white/15 bg-black/50 text-stone-100"
+              : "border-white/55 bg-[var(--card)]/72 text-ink",
+          )}
+        >
+          {/* Top row: Title + year pill + stats (left) and Hide button (top-right on mobile) */}
+          <div className="flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto sm:justify-start sm:gap-2.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h1
                 className={cn(
-                  "min-h-[30px] rounded-full px-2.5 text-[11px] font-medium transition cursor-pointer disabled:opacity-45",
-                  viewMode === opt.id
-                    ? "bg-white text-stone-900 shadow-xs"
-                    : isNightScene
-                      ? "text-white/80 hover:text-white"
-                      : "text-ink/75 hover:text-ink",
+                  "font-heading text-xl font-medium tracking-tight",
+                  isNightScene ? "text-white" : "text-ink",
                 )}
               >
-                {opt.label}
+                Year garden
+              </h1>
+              <div
+                className={cn(
+                  "inline-flex h-[32px] items-center gap-0.5 rounded-full border px-0.5",
+                  isNightScene
+                    ? "border-white/20 bg-white/15 text-white"
+                    : "border-white/45 bg-[var(--card)]/55 text-ink",
+                )}
+              >
+                <IconButton
+                  aria-label="Previous year"
+                  variant="ghost"
+                  onClick={() => router.push(`${routeBase}?year=${data.year - 1}`)}
+                  className={cn(
+                    "h-7 w-7 min-h-0 rounded-full p-0",
+                    isNightScene
+                      ? "text-white hover:bg-white/15 hover:text-white"
+                      : "text-ink/80 hover:text-ink",
+                  )}
+                  icon={
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                      <path d="M12.5 5L7.5 10L12.5 15" />
+                    </svg>
+                  }
+                />
+                <span
+                  className={cn(
+                    "px-1.5 tabular-nums text-xs font-semibold",
+                    isNightScene ? "text-white" : "text-ink",
+                  )}
+                >
+                  {data.year}
+                </span>
+                <IconButton
+                  aria-label="Next year"
+                  variant="ghost"
+                  disabled={data.year >= data.currentYear}
+                  onClick={() => router.push(`${routeBase}?year=${data.year + 1}`)}
+                  className={cn(
+                    "h-7 w-7 min-h-0 rounded-full p-0",
+                    isNightScene
+                      ? "text-white hover:bg-white/15 hover:text-white disabled:text-white/40"
+                      : "text-ink/80 hover:text-ink",
+                  )}
+                  icon={
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                      <path d="M7.5 5L12.5 10L7.5 15" />
+                    </svg>
+                  }
+                />
+              </div>
+              <span
+                className={cn(
+                  "hidden items-center gap-1.5 tabular-nums text-[11px] laptop:inline-flex",
+                  isNightScene ? "text-white/75" : "text-ink/75",
+                )}
+              >
+                <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.totalHabitsDone + data.totalTasksDone}</strong> finished</span>
+                <span aria-hidden="true">·</span>
+                <span><strong className={isNightScene ? "text-white" : "text-ink"}>{plantedDays}</strong> planted</span>
+                <span aria-hidden="true">·</span>
+                <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.flowerDays}</strong> bloom</span>
+                <span aria-hidden="true">·</span>
+                <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.streaks?.bestStreak ?? 0}</strong> streak</span>
+              </span>
+            </div>
+
+            {viewMode === "3d" ? (
+              <button
+                type="button"
+                aria-label="Hide controls"
+                title="Hide controls"
+                aria-expanded={true}
+                onClick={() => setControlsVisible(false)}
+                className={cn(
+                  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition sm:hidden cursor-pointer",
+                  isNightScene
+                    ? "border-white/20 bg-white/12 text-white hover:bg-white/20"
+                    : "border-divider/70 bg-white/75 text-ink hover:bg-white",
+                )}
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                  <path d="M5 12.5L10 7.5L15 12.5" />
+                </svg>
               </button>
-            ))}
+            ) : null}
           </div>
 
+          {/* Controls row: 3D/2D on left, + Log day (and desktop hide button) on right */}
+          <div className="flex w-full shrink-0 items-center justify-between gap-3 sm:w-auto sm:justify-end sm:gap-2">
+            <div
+              role="group"
+              aria-label="Garden view mode"
+              className={cn(
+                "inline-flex rounded-full p-0.5",
+                isNightScene ? "border border-white/15 bg-white/12" : "bg-divider/40",
+              )}
+            >
+              {(
+                [
+                  { id: "3d", label: "3D" },
+                  { id: "2d", label: "2D" },
+                ] as const
+              ).map((opt) => {
+                const active = viewMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-pill-active={active ? "true" : undefined}
+                    disabled={opt.id === "3d" && !webGLReady}
+                    onClick={() => setViewMode(opt.id)}
+                    className={cn(
+                      "min-h-[30px] rounded-full px-3 text-[11px] font-semibold transition cursor-pointer disabled:opacity-45",
+                      active
+                        ? "bg-white text-stone-900 shadow-xs"
+                        : isNightScene
+                          ? "text-white/80 hover:text-white"
+                          : "text-ink/75 hover:text-ink",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                onClick={() => openQuickAdd("task", { dueDate: data.today })}
+                className="min-h-[32px] rounded-full bg-[var(--accent-primary)] px-3.5 py-1 text-[11px] text-white hover:brightness-110"
+              >
+                + Log day
+              </Button>
+
+              {viewMode === "3d" ? (
+                <button
+                  type="button"
+                  aria-label="Hide controls"
+                  title="Hide controls"
+                  aria-expanded={true}
+                  onClick={() => setControlsVisible(false)}
+                  className={cn(
+                    "hidden h-8 w-8 shrink-0 items-center justify-center rounded-full border transition sm:inline-flex cursor-pointer",
+                    isNightScene
+                      ? "border-white/20 bg-white/12 text-white hover:bg-white/20"
+                      : "border-divider/70 bg-white/75 text-ink hover:bg-white",
+                  )}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                    <path d="M5 12.5L10 7.5L15 12.5" />
+                  </svg>
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </header>
+      ) : (
+        <div className="pointer-events-none relative z-20 flex items-center justify-start px-0.5">
           <button
             type="button"
-            onClick={handleWaterGarden}
+            aria-expanded={false}
+            aria-label="Show controls"
+            onClick={() => setControlsVisible(true)}
             className={cn(
-              "inline-flex min-h-[32px] items-center justify-center rounded-full border px-3 py-1 text-[11px] font-semibold transition cursor-pointer",
+              "pointer-events-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold shadow-md backdrop-blur-xl transition hover:scale-[1.02] cursor-pointer",
               isNightScene
-                ? "border-white/40 bg-stone-100 text-stone-900 hover:bg-white"
-                : "border-divider/80 bg-stone-100 text-stone-900 hover:bg-white",
+                ? "border-white/20 bg-black/55 text-white hover:bg-black/65"
+                : "border-white/60 bg-white/85 text-stone-900 hover:bg-white",
             )}
           >
-            Water Garden
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+              <path d="M5 7.5L10 12.5L15 7.5" />
+            </svg>
+            <span>Show controls</span>
           </button>
-
-          <Button
-            size="sm"
-            onClick={() => openQuickAdd("task", { dueDate: data.today })}
-            className="min-h-[32px] rounded-full bg-[var(--accent-primary)] px-3 py-1 text-[11px] text-white hover:brightness-110"
-          >
-            + Log day
-          </Button>
         </div>
-      </header>
+      )}
 
       {viewMode === "3d" ? (
         <div className="pointer-events-none relative z-20 flex w-full max-w-full flex-1 flex-col justify-between gap-3">
           {/* Top-left Live Weather HUD + Top-right Growth Legend / Manual controls */}
-          <div className="flex w-full max-w-full flex-wrap items-start justify-between gap-2 px-0.5">
+          {controlsVisible ? (
+            <div className="flex w-full max-w-full flex-wrap items-start justify-between gap-2 px-0.5">
             <div data-garden-glass="true" className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-white/55 bg-[var(--card)]/70 px-2.5 py-1 text-[11px] font-medium text-ink shadow-md backdrop-blur-xl dark:border-white/15 dark:bg-[#0B1210]/70 dark:backdrop-blur-xl dark:text-white/85">
               <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="h-3.5 w-3.5 text-[var(--accent-primary)]">
                 <path d="M10 17s5.5-4.3 5.5-8.5a5.5 5.5 0 1 0-11 0C4.5 12.7 10 17 10 17Z" />
@@ -446,6 +500,7 @@ export function YearGardenExperience({
               ) : null}
             </div>
           </div>
+          ) : null}
 
           {/* Open center stage spacer — user orbits/clicks directly on the full-bleed canvas */}
           <div className="min-h-[340px] flex-1" aria-hidden="true" />

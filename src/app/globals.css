@@ -824,12 +824,15 @@ html[data-garden-night="true"] [data-garden-glass="true"] {
 html[data-garden-night="true"] header[data-garden-glass="true"] > div:first-child > span.font-heading,
 html[data-garden-night="true"] header[data-garden-glass="true"] > div:first-child > span,
 html[data-garden-night="true"] header[data-garden-glass="true"] a,
-html[data-garden-night="true"] header[data-garden-glass="true"] button:not([class*="bg-[var(--accent-primary)]"]),
+html[data-garden-night="true"] header[data-garden-glass="true"] button:not([class*="bg-[var(--accent-primary)]"]):not([class*="bg-white"]):not([class*="bg-stone-100"]),
 html[data-garden-night="true"] aside[aria-label="Primary navigation"] a,
 html[data-garden-night="true"] aside[aria-label="Primary navigation"] span,
 html[data-garden-night="true"] [data-garden-glass="true"] h1,
 html[data-garden-night="true"] [data-garden-glass="true"] strong {
   color: #f5f5f4;
+}
+html[data-garden-night="true"] [data-garden-glass="true"] button[data-pill-active="true"] {
+  color: #1c1917 !important;
 }
 html[data-garden-night="true"] header[data-garden-glass="true"] span[aria-label$="avatar"] {
   background-color: rgba(255, 255, 255, 0.92) !important;
