@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, Manrope } from "next/font/google";
 import type { ReactNode } from "react";
+import { PwaInstallPrompt } from "@/components/pwa/install-prompt";
 import "./globals.css";
 
 const fraunces = Fraunces({
@@ -80,7 +81,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
       </head>
-      <body className="antialiased bg-bg text-ink font-sans">{children}</body>
+      <body className="antialiased bg-bg text-ink font-sans">
+        {children}
+        <PwaInstallPrompt />
+      </body>
     </html>
   );
 }
