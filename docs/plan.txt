@@ -1,0 +1,197 @@
+trckr build plan 
+
+
+
+TRCKR: DETAILED 2-DAY BUILD PLAN
+Goal: a working, good-looking core planner in 2 days (about 11 hours a day).
+Assumes one person with an AI coding tool.
+
+======================================================================
+SCOPE
+======================================================================
+IN:    sign-in, habits, tasks, priority, dashboard, points, streaks,
+       calendar (one-time events), reminders and push, progress, dark mode
+LATER: 3D garden, video, repeating events and tasks, plain-language quick
+       add, habit pause, health, money, content, vision board, resources,
+       journal, reviews, offline editing
+
+Rules for the two days
+  1. Finish each phase's checks before starting the next.
+  2. Save your work to Git after every phase.
+  3. Deploy early and often.
+  4. No new ideas. Write them in a "later" list.
+  5. Never put the service role key or VAPID private key in browser code.
+
+======================================================================
+BEFORE YOU START
+======================================================================
+[ ] Accounts: GitHub, Supabase, a hosting service (for example Vercel)
+[ ] Installed: Node.js (current LTS), Git, code editor, AI coding tool
+[ ] A phone and a laptop for testing
+[ ] The schema SQL file and the specification file in the project folder
+
+Opening prompt for your coding tool:
+  "Read the schema SQL and the specification. We are building only the
+  2-day scope in the build plan, using Next.js, TypeScript, Tailwind and
+  Supabase. Do one phase at a time. Do not change the schema unless the
+  plan says so. After each phase, tell me how to test it."
+
+======================================================================
+DAY 1: MAKE IT WORK
+======================================================================
+PHASE 1 (hours 0-2): SETUP
+Tasks
+  [ ] Create the Next.js app with TypeScript and Tailwind
+  [ ] Create a new Supabase project
+  [ ] Enable the Cron integration
+  [ ] Run the whole schema once in the SQL editor
+  [ ] Run this extra function, which the app needs to list due habits:
+
+      create function public.habits_due(p_date date)
+      returns setof public.habits
+      language sql stable set search_path = public as $$
+        select h.* from public.habits h
+        where h.user_id = auth.uid() and public.habit_due(h, p_date)
+      $$;
+      revoke execute on function public.habits_due(date) from public, anon;
+      grant execute on function public.habits_due(date) to authenticated;
+
+  [ ] Add the Supabase URL and public key to environment variables
+  [ ] Push to GitHub and deploy
+Done when: the live link opens on phone and laptop.
+
+PHASE 2 (hours 2-4): SIGN-IN AND DESIGN BASE
+Tasks
+  [ ] Email sign up, sign in, sign out, password reset
+  [ ] Protect all app pages
+  [ ] On first sign-in save timezone, display_name and onboarded_at
+  [ ] Colour tokens, Fraunces and Manrope fonts, spacing
+  [ ] Button, input, check circle, priority chip, bottom sheet, toast
+  [ ] Side menu (laptop), bottom bar (phone)
+Prompt: "Build authentication and the app shell using section 3 and
+section 7 of the specification."
+Done when: two test accounts cannot see each other's data.
+
+PHASE 3 (hours 4-8): HABITS AND TASKS
+Habits
+  [ ] Add: name, priority, start date, schedule (daily, weekdays, interval)
+      Weekdays are numbered 1 (Monday) to 7 (Sunday)
+  [ ] List today's habits with habits_due
+  [ ] Tick: upsert habit_logs on habit_id + local_date, done = true,
+      deleted_at = null
+  [ ] Untick: done = false
+  [ ] Delete: set deleted_at (keeps history)
+Tasks
+  [ ] Add: title, date, optional time, priority, notes
+  [ ] Tick: status = done. Untick: status = not_started
+  [ ] Edit, delete (set deleted_at), Move to today
+  [ ] Always filter out rows with deleted_at
+  [ ] Sort: overdue, timed, then priority, done last
+Done when
+  [ ] Ticks survive a refresh
+  [ ] A weekday habit does not appear on other days
+  [ ] A failed save shows Retry and keeps the typed text
+
+PHASE 4 (hours 8-11): DASHBOARD
+Tasks
+  [ ] Greeting, date, word of the year
+  [ ] Points, level and progress bar: my_points
+  [ ] Current and best streak: my_streaks
+  [ ] Today's %: daily_scores(today, today)
+  [ ] Today's list, habit tracker, quick add
+  [ ] Empty and loading states
+Done when: 2 habit ticks and 3 completed tasks show 35 points, and the
+day % matches your own count.
+
+END OF DAY 1: deploy, use it on your phone, write down bugs.
+
+======================================================================
+DAY 2: MAKE IT USEFUL AND POLISHED
+======================================================================
+PHASE 5 (hours 0-3): NOTIFICATIONS (highest risk)
+Tasks
+  [ ] Web app manifest, icons, service worker
+  [ ] Generate VAPID keys
+  [ ] "Turn on reminders" button that asks permission on tap
+  [ ] Save the device with register_device
+  [ ] Habit reminder: insert into reminders with item_type = habit,
+      item_id, local_time. The database sets the next time.
+  [ ] Task reminder: item_type = todo, and the app sets next_fire_at
+  [ ] Recalculate next_fire_at when a task changes. Switch the reminder
+      back on if a done task is unticked.
+  [ ] Edge Function:
+        a. reject calls without your secret
+        b. call claim_due_reminders
+        c. read pending push notifications
+        d. send to each enabled device of that user
+        e. mark sent (with sent_at) or failed
+        f. disable expired subscriptions
+  [ ] Schedule the function every minute
+  [ ] Tap on a notification opens the app
+iPhone: iOS 16.4+, add the site to the Home Screen first, then allow.
+Done when: a reminder set 3 minutes ahead reaches phone and laptop with
+the site closed.
+Time limit: if still failing at hour 3, ship in-app reminders and fix push
+after launch.
+
+PHASE 6 (hours 3-6): CALENDAR
+Tasks
+  [ ] Month grid with previous, next, Today and a year picker
+  [ ] Day list showing events and tasks
+  [ ] Add, edit, delete one-time events. Save the time zone. Timed events
+      need an end time.
+  [ ] Priority colour plus icon
+  [ ] Event reminder: item_type = event, app sets next_fire_at
+  [ ] On phone, show dots in the month and the list underneath
+Done when: an event added for 29 February 2028 appears correctly.
+
+PHASE 7 (hours 6-7): PROGRESS
+Tasks
+  [ ] Week bar chart and month heat map from daily_scores
+  [ ] Success rate from success_rate
+  [ ] Best streak, points, level
+Done when: days with nothing planned show as empty, not 0%.
+
+PHASE 8 (hours 7-9): POLISH
+Tasks
+  [ ] Tick animation (under 700 ms)
+  [ ] Sheet, tab and month transitions (about 280 ms)
+  [ ] Dark mode and reduced motion
+  [ ] A simple 2D garden or header illustration, only if time remains
+  [ ] Check spacing and alignment on 360 px and laptop widths
+
+PHASE 9 (hours 9-11): TEST AND LAUNCH
+Tests
+  [ ] Sign up as a brand new user
+  [ ] Add, edit, tick, untick, delete everything
+  [ ] Second account sees nothing from the first
+  [ ] Midnight rollover in your time zone
+  [ ] 31 December to 1 January: streak continues
+  [ ] Slow and lost connection
+  [ ] Keyboard only on laptop
+  [ ] Notifications on phone and laptop
+Launch
+  [ ] Production environment variables set
+  [ ] Sign-in redirect addresses point to the live site
+  [ ] Final deploy, then install on your phone
+Fix bugs only. Add nothing new.
+
+======================================================================
+IF YOU FALL BEHIND, CUT IN THIS ORDER
+======================================================================
+  1. Header illustration
+  2. Month heat map
+  3. Extra animation
+  4. Event reminders
+  5. Push (keep in-app reminders)
+Never cut: sign-in, data privacy, habits, tasks, correct scores.
+
+======================================================================
+AFTER LAUNCH
+======================================================================
+  Week 1: fix bugs, finish anything cut, add journal and mood
+  Week 2: goals, monthly reset, repeating events
+  Later:  health, money, content, vision board, resources, 3D garden,
+          landing page and video
+
+END OF PLAN

@@ -1,0 +1,594 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useQuickAdd } from "@/components/quick-add/quick-add-context";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { IconButton } from "@/components/ui/icon-button";
+import { ToastViewport } from "@/components/ui/toast";
+import { useToast } from "@/hooks/use-toast";
+import { formatDateByPattern } from "@/lib/dates";
+import { cn } from "@/lib/utils/cn";
+import {
+  detectWebGLSupport,
+  GROWTH_3D_STAGE_META,
+  type GardenCameraMode,
+  type GardenTimeOfDay,
+  type GardenWeather,
+} from "@/lib/year-garden/growth-3d";
+import {
+  fetchLiveLocalWeather,
+  type LiveWeatherSnapshot,
+} from "@/lib/year-garden/weather";
+import type { SupportedDateFormat } from "@/types/date";
+import type { GardenDayCell, YearGardenData } from "@/types/year-garden";
+import { YearGardenClient } from "./year-garden-client";
+
+const YearGarden3DCanvas = dynamic(
+  () => import("./year-garden-3d-canvas").then((m) => m.YearGarden3DCanvas),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="fixed inset-0 z-0 flex items-center justify-center bg-[#dff0f7] text-sm text-muted dark:bg-[#0e1726]">
+        Growing your elevated 3D garden…
+      </div>
+    ),
+  },
+);
+
+export interface YearGardenExperienceProps {
+  data: YearGardenData;
+  dateFormat: SupportedDateFormat;
+  routeBase?: string;
+}
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+export function YearGardenExperience({
+  data,
+  dateFormat,
+  routeBase = "/year-garden",
+}: YearGardenExperienceProps) {
+  const router = useRouter();
+  const { openQuickAdd } = useQuickAdd();
+  const { toasts, show, dismiss } = useToast();
+
+  const [viewMode, setViewMode] = useState<"3d" | "2d">("3d");
+  const [webGLReady, setWebGLReady] = useState(true);
+  const [liveMode, setLiveMode] = useState(true);
+  const [liveWeather, setLiveWeather] = useState<LiveWeatherSnapshot | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+
+  const [weather, setWeather] = useState<GardenWeather>("sunny");
+  const [timeOfDay, setTimeOfDay] = useState<GardenTimeOfDay>("afternoon");
+  const [cameraMode, setCameraMode] = useState<GardenCameraMode>("orbit");
+  const [exploreMode, setExploreMode] = useState(false);
+  const [selectedMonthIndex, setSelectedMonthIndex] = useState<number | null>(null);
+  const [wateringActive, setWateringActive] = useState(false);
+  const [resetSignal, setResetSignal] = useState(0);
+  const [selfieFocusSignal, setSelfieFocusSignal] = useState(0);
+  const [zoomCommand, setZoomCommand] = useState<{ seq: number; delta: number }>({
+    seq: 0,
+    delta: 0,
+  });
+  const [selectedDay, setSelectedDay] = useState<GardenDayCell | null>(null);
+
+  useEffect(() => {
+    const supported = detectWebGLSupport();
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (!supported || prefersReduced) {
+      const id = setTimeout(() => {
+        setWebGLReady(false);
+        setViewMode("2d");
+      }, 0);
+      return () => clearTimeout(id);
+    }
+  }, []);
+
+  // Esc exits Free Explore or zooms back out from a drilled-down month bed; R resets camera view.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if (e.key === "Escape" && exploreMode && !selectedDay) {
+        setExploreMode(false);
+      } else if (e.key === "Escape" && selectedMonthIndex !== null && !selectedDay) {
+        setSelectedMonthIndex(null);
+      } else if (e.key.toLowerCase() === "r" && !inInput && !selectedDay) {
+        setExploreMode(false);
+        setSelectedMonthIndex(null);
+        setResetSignal((n) => n + 1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [exploreMode, selectedMonthIndex, selectedDay]);
+
+  const syncLiveWeather = async (forceRefresh = false) => {
+    setWeatherLoading(true);
+    const res = await fetchLiveLocalWeather({ forceRefresh });
+    setWeatherLoading(false);
+    if (!res.ok) {
+      setLiveMode(false);
+      if (forceRefresh) show({ message: res.error, tone: "neutral" });
+      return;
+    }
+    setLiveWeather(res.data);
+    setLiveMode(true);
+    setWeather(res.data.gardenWeather);
+    setTimeOfDay(res.data.gardenTime);
+  };
+
+  useEffect(() => {
+    let active = true;
+    void fetchLiveLocalWeather().then((res) => {
+      if (!active || !res.ok) return;
+      setLiveWeather(res.data);
+      setWeather(res.data.gardenWeather);
+      setTimeOfDay(res.data.gardenTime);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isNightScene =
+    viewMode === "3d" && (timeOfDay === "night" || timeOfDay === "dusk");
+
+  useEffect(() => {
+    if (isNightScene) {
+      document.documentElement.dataset.gardenNight = "true";
+    } else {
+      delete document.documentElement.dataset.gardenNight;
+    }
+    return () => {
+      delete document.documentElement.dataset.gardenNight;
+    };
+  }, [isNightScene]);
+
+  const plantedDays = data.beds.reduce(
+    (sum, b) => sum + b.days.filter((d) => d.done > 0).length,
+    0,
+  );
+
+  const handleWaterGarden = () => {
+    setWateringActive(true);
+    show({ message: "Watering all 12 monthly terrace beds…", tone: "success" });
+    setTimeout(() => setWateringActive(false), 4000);
+  };
+
+  return (
+    <div
+      className={cn(
+        "relative flex flex-col gap-3 pb-6 pt-2",
+        viewMode === "3d" && "pointer-events-none min-h-[calc(100svh-120px)] justify-between",
+      )}
+    >
+      {/* Full-bleed edge-to-edge 3D diorama behind Sidebar, Top Navbar & Header Card */}
+      {viewMode === "3d" ? (
+        <div className="pointer-events-auto fixed inset-0 z-0 h-[100dvh] w-[100dvw] bg-[#dff0f7] dark:bg-[#0e1726]">
+          <YearGarden3DCanvas
+            beds={data.beds}
+            today={data.today}
+            weather={weather}
+            timeOfDay={timeOfDay}
+            cameraMode={cameraMode}
+            exploreMode={exploreMode}
+            wateringActive={wateringActive}
+            selectedMonthIndex={selectedMonthIndex}
+            resetSignal={resetSignal}
+            selfieFocusSignal={selfieFocusSignal}
+            zoomCommand={zoomCommand}
+            onSelectMonth={(idx) => setSelectedMonthIndex(idx)}
+            onSelectDay={(day) => setSelectedDay(day)}
+          />
+        </div>
+      ) : null}
+
+      {/* Slim Single-Row Frosted Glass Header Pill (~54px tall, stops blocking sky & cliff!) */}
+      <header
+        data-garden-glass="true"
+        className="pointer-events-auto relative z-20 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[20px] border border-white/55 bg-[var(--card)]/58 px-4 py-2 shadow-[0_6px_22px_rgba(31,38,135,0.08)] backdrop-blur-xl dark:border-white/12 dark:bg-[#0B1210]/65 dark:backdrop-blur-xl"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h1 className="font-heading text-xl font-medium tracking-tight text-ink dark:text-white/95">
+            Year garden
+          </h1>
+          <div className="inline-flex h-[32px] items-center gap-0.5 rounded-full border border-white/45 bg-[var(--card)]/45 px-0.5 dark:border-white/12 dark:bg-white/[0.08] dark:text-white">
+            <IconButton
+              aria-label="Previous year"
+              variant="ghost"
+              onClick={() => router.push(`${routeBase}?year=${data.year - 1}`)}
+              className="h-7 w-7 min-h-0 rounded-full p-0 dark:text-white/80 dark:hover:bg-white/10 dark:hover:text-white"
+              icon={
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                  <path d="M12.5 5L7.5 10L12.5 15" />
+                </svg>
+              }
+            />
+            <span className="px-1.5 tabular-nums text-xs font-semibold text-ink dark:text-white">
+              {data.year}
+            </span>
+            <IconButton
+              aria-label="Next year"
+              variant="ghost"
+              disabled={data.year >= data.currentYear}
+              onClick={() => router.push(`${routeBase}?year=${data.year + 1}`)}
+              className="h-7 w-7 min-h-0 rounded-full p-0 dark:text-white/80 dark:hover:bg-white/10 dark:hover:text-white"
+              icon={
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                  <path d="M7.5 5L12.5 10L7.5 15" />
+                </svg>
+              }
+            />
+          </div>
+          <span className="hidden items-center gap-1.5 tabular-nums text-[11px] text-ink/75 dark:text-white/60 laptop:inline-flex">
+            <span><strong className="text-ink dark:text-white/95">{data.totalHabitsDone + data.totalTasksDone}</strong> finished</span>
+            <span aria-hidden="true">·</span>
+            <span><strong className="text-ink dark:text-white/95">{plantedDays}</strong> planted</span>
+            <span aria-hidden="true">·</span>
+            <span><strong className="text-ink dark:text-white/95">{data.flowerDays}</strong> bloom</span>
+            <span aria-hidden="true">·</span>
+            <span><strong className="text-ink dark:text-white/95">{data.streaks?.bestStreak ?? 0}</strong> streak</span>
+          </span>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="Garden view mode"
+            className="inline-flex rounded-full bg-divider/40 p-0.5 dark:bg-white/[0.06]"
+          >
+            {(
+              [
+                { id: "3d", label: "3D" },
+                { id: "2d", label: "2D" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={viewMode === opt.id}
+                disabled={opt.id === "3d" && !webGLReady}
+                onClick={() => setViewMode(opt.id)}
+                className={cn(
+                  "min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition cursor-pointer disabled:opacity-45",
+                  viewMode === opt.id
+                    ? "bg-[var(--glass-pill-active)] text-ink shadow-xs dark:bg-white/18 dark:text-white"
+                    : "text-ink/75 hover:text-ink dark:text-white/65 dark:hover:text-white",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleWaterGarden}
+            className="inline-flex min-h-[32px] items-center justify-center rounded-full border border-divider/80 bg-[var(--paper)]/85 px-3 py-1 text-[11px] font-semibold text-ink transition hover:bg-divider/35 dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-white/15 cursor-pointer"
+          >
+            Water Garden
+          </button>
+
+          <Button
+            size="sm"
+            onClick={() => openQuickAdd("task", { dueDate: data.today })}
+            className="min-h-[32px] rounded-full bg-[var(--accent-primary)] px-3 py-1 text-[11px] text-white hover:brightness-110"
+          >
+            + Log day
+          </Button>
+        </div>
+      </header>
+
+      {viewMode === "3d" ? (
+        <div className="pointer-events-none relative z-20 flex w-full max-w-full flex-1 flex-col justify-between gap-3">
+          {/* Top-left Live Weather HUD + Top-right Growth Legend / Manual controls */}
+          <div className="flex w-full max-w-full flex-wrap items-start justify-between gap-2 px-0.5">
+            <div data-garden-glass="true" className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-white/55 bg-[var(--card)]/70 px-2.5 py-1 text-[11px] font-medium text-ink shadow-md backdrop-blur-xl dark:border-white/15 dark:bg-[#0B1210]/70 dark:backdrop-blur-xl dark:text-white/85">
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" className="h-3.5 w-3.5 text-[var(--accent-primary)]">
+                <path d="M10 17s5.5-4.3 5.5-8.5a5.5 5.5 0 1 0-11 0C4.5 12.7 10 17 10 17Z" />
+                <circle cx="10" cy="8.5" r="1.8" />
+              </svg>
+              <span>
+                {liveMode && liveWeather
+                  ? `${liveWeather.locationLabel} · ${liveWeather.temperatureC}°C · ${liveWeather.conditionLabel} (Live)`
+                  : `Manual · ${weather.replace("_", " ")} · ${timeOfDay}`}
+              </span>
+              <button
+                type="button"
+                aria-label="Refresh live weather"
+                disabled={weatherLoading}
+                onClick={() => void syncLiveWeather(true)}
+                className="ml-1 rounded-full border border-[var(--divider)] bg-[var(--paper)]/80 px-2 py-0.5 text-[10px] font-semibold hover:border-sage/50 dark:border-white/12 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/15 cursor-pointer disabled:opacity-50"
+              >
+                {weatherLoading ? "…" : "Live"}
+              </button>
+            </div>
+
+            {exploreMode ? (
+              <div className="pointer-events-none rounded-full border border-white/60 bg-[var(--card)]/78 px-3.5 py-1.5 text-[11px] font-medium text-ink shadow-md backdrop-blur-md dark:border-white/15 dark:bg-[#0B1210]/75 dark:text-white/90">
+                WASD to move · Drag to look · Esc to exit
+              </div>
+            ) : null}
+
+            <div className="pointer-events-auto hidden max-w-full flex-col items-end gap-1.5 tablet:flex">
+              <div data-garden-glass="true" className="flex max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-full border border-white/55 bg-[var(--card)]/70 px-2.5 py-1 text-[10px] font-medium text-ink shadow-md backdrop-blur-xl dark:border-white/15 dark:bg-[#0B1210]/70 dark:backdrop-blur-xl dark:text-white/85">
+                {GROWTH_3D_STAGE_META.map((st) => (
+                  <span key={st.id} className="inline-flex items-center gap-1 whitespace-nowrap">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: st.swatch }}
+                      aria-hidden="true"
+                    />
+                    <span>{st.label}</span>
+                  </span>
+                ))}
+              </div>
+
+              {!liveMode ? (
+                <div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">
+                  <div data-garden-glass="true" className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/55 bg-[var(--card)]/78 p-0.5 text-[10px] font-semibold shadow-md backdrop-blur-xl dark:border-white/15 dark:bg-[#0B1210]/70 dark:backdrop-blur-xl">
+                    {(
+                      [
+                        { id: "sunny", label: "Sunny" },
+                        { id: "mist", label: "Cloudy" },
+                        { id: "rain_sun", label: "Rain" },
+                        { id: "snow", label: "Snow" },
+                        { id: "storm", label: "Storm" },
+                      ] as const
+                    ).map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => setWeather(w.id)}
+                        className={cn(
+                          "rounded-full px-2 py-0.5 transition cursor-pointer",
+                          weather === w.id
+                            ? "bg-[var(--accent-primary)] text-white"
+                            : "text-ink/80 hover:bg-divider/40 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white",
+                        )}
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div data-garden-glass="true" className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/55 bg-[var(--card)]/78 p-0.5 text-[10px] font-semibold shadow-md backdrop-blur-xl dark:border-white/15 dark:bg-[#0B1210]/70 dark:backdrop-blur-xl">
+                    {(["morning", "afternoon", "dusk", "night"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setTimeOfDay(t)}
+                        className={cn(
+                          "rounded-full px-2 py-0.5 capitalize transition cursor-pointer",
+                          timeOfDay === t
+                            ? "bg-[var(--accent-primary)] text-white"
+                            : "text-ink/80 hover:bg-divider/40 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white",
+                        )}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Open center stage spacer — user orbits/clicks directly on the full-bleed canvas */}
+          <div className="min-h-[340px] flex-1" aria-hidden="true" />
+
+          {/* Bottom-center frosted HUD dock: All | J F M ... D | + − ↺ | Explore | Selfie Point | Auto */}
+          <div data-garden-glass="true" className="pointer-events-auto sticky bottom-20 z-20 mx-auto flex max-w-full items-center gap-1.5 overflow-x-auto rounded-full border border-white/60 bg-[var(--card)]/72 px-2.5 py-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.16)] backdrop-blur-xl scrollbar-none dark:border-white/15 dark:bg-[#0B1210]/70 dark:backdrop-blur-xl dark:text-white/85 tablet:bottom-4">
+            <div className="flex items-center gap-0.5" role="group" aria-label="Jump to month">
+              <button
+                type="button"
+                aria-pressed={selectedMonthIndex === null}
+                onClick={() => {
+                  setExploreMode(false);
+                  setSelectedMonthIndex(null);
+                  setResetSignal((n) => n + 1);
+                }}
+                className={cn(
+                  "min-h-[34px] shrink-0 rounded-full px-2.5 text-[11px] font-semibold transition cursor-pointer",
+                  selectedMonthIndex === null && !exploreMode
+                    ? "bg-[var(--accent-primary)] text-white shadow-xs"
+                    : "text-ink/80 hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white",
+                )}
+              >
+                All
+              </button>
+              {SHORT_MONTHS.map((label, idx) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={selectedMonthIndex === idx}
+                  onClick={() => {
+                    setExploreMode(false);
+                    setSelectedMonthIndex(idx);
+                  }}
+                  className={cn(
+                    "flex h-[34px] w-[28px] shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition cursor-pointer",
+                    selectedMonthIndex === idx
+                      ? "bg-[var(--accent-primary)] text-white shadow-xs"
+                      : "text-ink/80 hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white",
+                  )}
+                >
+                  {label.slice(0, 1)}
+                </button>
+              ))}
+            </div>
+
+            <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--divider)] dark:bg-white/15" />
+
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                aria-label="Zoom in"
+                title="Zoom in"
+                onClick={() => setZoomCommand((z) => ({ seq: z.seq + 1, delta: -1 }))}
+                className="flex h-[34px] w-[32px] items-center justify-center rounded-full text-ink/85 transition hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-4 w-4">
+                  <path d="M10 5v10M5 10h10" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom out"
+                title="Zoom out"
+                onClick={() => setZoomCommand((z) => ({ seq: z.seq + 1, delta: 1 }))}
+                className="flex h-[34px] w-[32px] items-center justify-center rounded-full text-ink/85 transition hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-4 w-4">
+                  <path d="M5 10h10" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                aria-label="Reset camera view (R)"
+                title="Reset view (R)"
+                onClick={() => {
+                  setExploreMode(false);
+                  setSelectedMonthIndex(null);
+                  setCameraMode("orbit");
+                  setResetSignal((n) => n + 1);
+                }}
+                className="flex h-[34px] w-[32px] items-center justify-center rounded-full text-ink/85 transition hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                  <path d="M4 10a6 6 0 1 1 1.8 4.3" />
+                  <path d="M4 15v-4h4" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                aria-pressed={exploreMode}
+                onClick={() => {
+                  setExploreMode((prev) => {
+                    const next = !prev;
+                    if (next) setSelectedMonthIndex(null);
+                    return next;
+                  });
+                }}
+                className={cn(
+                  "min-h-[34px] rounded-full px-2.5 text-[10px] font-semibold transition cursor-pointer",
+                  exploreMode
+                    ? "bg-[var(--accent-primary)] text-white shadow-xs"
+                    : "border border-[var(--divider)] bg-[var(--paper)]/80 text-ink hover:border-[var(--accent-primary)] dark:border-white/10 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/16",
+                )}
+              >
+                {exploreMode ? "Exit" : "Explore"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExploreMode(false);
+                  setSelectedMonthIndex(null);
+                  setCameraMode("orbit");
+                  setSelfieFocusSignal((n) => n + 1);
+                }}
+                className="min-h-[34px] whitespace-nowrap rounded-full border border-[var(--divider)] bg-[var(--paper)]/80 px-2.5 text-[10px] font-semibold text-ink transition hover:border-[var(--accent-primary)] dark:border-white/10 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/16 cursor-pointer"
+              >
+                Selfie Point
+              </button>
+              <button
+                type="button"
+                aria-pressed={liveMode}
+                onClick={() => {
+                  if (liveMode) {
+                    setLiveMode(false);
+                  } else {
+                    void syncLiveWeather(true);
+                  }
+                }}
+                className="min-h-[34px] rounded-full border border-[var(--divider)] bg-[var(--paper)]/80 px-2.5 text-[10px] font-semibold text-ink transition hover:border-[var(--accent-primary)] dark:border-white/10 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/16 cursor-pointer"
+              >
+                {liveMode ? "Auto" : "Manual"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="pointer-events-auto relative z-20">
+          <YearGardenClient data={data} dateFormat={dateFormat} />
+        </div>
+      )}
+
+      {/* Frosted Day Detail Drawer/Dialog */}
+      <Dialog
+        open={Boolean(selectedDay)}
+        onClose={() => setSelectedDay(null)}
+        title={
+          selectedDay
+            ? formatDateByPattern(selectedDay.localDate, dateFormat)
+            : "Day details"
+        }
+        description="Review completion progress or log something for this date."
+      >
+        {selectedDay ? (
+          <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-3 gap-2 rounded-2xl border border-[var(--divider)] bg-[var(--paper)] p-3 text-center">
+              <div>
+                <p className="font-heading text-xl font-medium tabular-nums text-ink">
+                  {selectedDay.percentage ?? 0}%
+                </p>
+                <p className="text-[11px] text-muted">Score</p>
+              </div>
+              <div>
+                <p className="font-heading text-xl font-medium tabular-nums text-ink">
+                  {selectedDay.done}/{selectedDay.planned}
+                </p>
+                <p className="text-[11px] text-muted">Completed</p>
+              </div>
+              <div>
+                <p className="font-heading text-xl font-medium tabular-nums text-ink">
+                  {selectedDay.localDate === data.today ? "Today" : "Logged"}
+                </p>
+                <p className="text-[11px] text-muted">Status</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setSelectedDay(null)}>
+                Close
+              </Button>
+              <Button
+                onClick={() => {
+                  const d = selectedDay.localDate;
+                  setSelectedDay(null);
+                  openQuickAdd("task", { dueDate: d });
+                }}
+              >
+                + Add task for this day
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
+
+      <ToastViewport toasts={toasts} onDismiss={dismiss} />
+    </div>
+  );
+}

@@ -1,0 +1,845 @@
+trckr logic and design 
+
+
+
+
+2027 PLANNER: DETAILED LOGIC AND DESIGN
+
+PART 1: PRODUCT IDEA
+One calm place to plan each day of 2027 and see clearly how far you have come.
+Every action follows one loop: plan > tick > earn points > see progress > review.
+
+PART 2: DESIGN
+
+2.1 Style
+Original "quiet garden" theme: soft backgrounds, rounded cards, gentle
+movement, plenty of space.
+
+2.2 Colours (changeable in Settings)
+  Background   warm cream   #F7F3EC
+  Card         white        #FFFFFF
+  Text         deep green   #24362F
+  Main accent  sage         #5F8D6E
+  Warm accent  apricot      #E9A178
+  Calm accent  mist blue    #8FB3C9
+  Dark mode: background #17201C, card #212C27, text #EDF2EE.
+
+2.3 Type and shape
+Headings in a serif (Fraunces), text in a clean sans (Manrope).
+Card corners 18 px, spacing in steps of 8 px, buttons at least 44 px high.
+
+2.4 Layout
+Laptop: side menu on the left, content in a 2 or 3 column grid.
+Phone: bottom bar (Today, Calendar, Health, Progress, More), one column.
+
+2.5 Menu
+Dashboard, Progress, Calendar, Health, Goals, Finances, Content,
+Vision board, Year view, Monthly reset, Settings.
+
+2.6 Dashboard, top to bottom
+  1. Scene header: greeting, date, word of the year, garden
+  2. Streak, points, level and bar to the next level
+  3. Add box for habits and to-dos
+  4. Three KPI cards
+  5. Today's list and habit tracker
+  6. Mood and journal
+  7. Notifications
+  8. Health summary
+
+2.7 States
+Empty: a short hint such as "Add your first habit".
+Done: the row fades slightly and shows a tick.
+Save failed: a message with a Retry button; typed text stays on screen.
+Delete: asks for confirmation.
+Accessibility: readable contrast, labels on icons, movement can be reduced.
+
+PART 3: DATA STORED
+  Profile    name, word, colours, targets, sound
+  Habit      name, start date, end date
+  Habit log  habit, date, done
+  To-do      title, date, done
+  Day        date, mood, journal note
+  Plan       date, title, time, note
+  Goal       title, target, current, unit, completion date
+  Health     date, water, sleep, steps, workouts, meals
+  Grocery    item, done
+  Money      date, amount, type, category, note
+  Savings    target, date, deposit or withdrawal
+  Post       title, platform, date, status
+  Photo      image, position, size
+  Review     month, three notes
+Points, streaks and percentages are calculated from this data, so they stay
+correct after an edit.
+
+PART 4: LOGIC
+
+4.1 Dates
+Planner runs 1 January to 31 December 2027. A day changes at local midnight.
+Weeks run Monday to Sunday.
+
+4.2 Daily completion
+  planned = active habits + to-dos dated that day
+  done    = how many of them are ticked
+  day %   = done / planned x 100
+If planned is 0, the day has no score and is left out of averages.
+
+4.3 Points and level
+  points = 10 x habit ticks + 5 x completed to-dos
+  level  = 1 + whole number of (points / 500)
+  to next level = 500 - remainder of (points / 500)
+Example: 40 habit ticks and 30 to-dos = 550 points, level 2, 450 to go.
+
+4.4 Streak
+A successful day is 80% or more. The current streak counts successful days
+backwards from yesterday, plus today once it reaches 80%. A day below 80%
+ends it. A day with nothing planned is skipped. The best streak is kept.
+
+4.5 Success rate
+  sum of day % for finished days / number of those days
+Example: 100, 60 and 80 gives 80%.
+
+4.6 Habits
+  habit % = days ticked / days the habit was active so far x 100
+Future dates are locked. Correcting a past date recalculates everything.
+A deleted habit stops from today; its history stays.
+
+4.7 To-dos
+An unfinished to-do stays on its date. "Move to today" changes its date.
+
+4.8 Goals
+  goal % = current / target x 100, maximum 100 (target above 0)
+  total  = average of all goal %
+  completed = goals at 100%
+  expected % today = day of year / 365 x 100
+Status: Done at 100%; On track if goal % is at least expected %;
+otherwise Behind.
+
+4.9 Health
+Water target 8 glasses, steps target 8,000, both editable.
+Sleep 0 to 24 hours. Empty days are not counted as zero in averages.
+
+4.10 Money
+  balance = income - expenses
+  jar %   = (deposits - withdrawals) / target x 100, limited to 0-100
+
+4.11 Notifications (only while the planner is open)
+  Pending items today
+  Plans today and tomorrow
+  After 18:00, today below 80%: streak warning
+  On days 28 to month end: reminder to do the monthly reset
+  Level up or goal completed: celebration
+
+4.12 Scenes
+Morning 05:00-11:59, Afternoon 12:00-16:59, Evening 17:00-20:59,
+Night 21:00-04:59. A manual choice overrides this until set to Auto.
+
+4.13 Saving
+Each change saves automatically. Each user sees only their own data.
+A backup can be exported and imported.
+
+PART 5: PROGRESS PAGE (ALL YOUR PROGRESS)
+Tabs: Today, Week, Month, Year.
+Each tab shows:
+  Items done out of planned, and average completion %
+  Current streak, best streak, points earned, level
+  Best and weakest habit
+  Goals: percentage, status and number completed
+  Health: average water, sleep and steps; workout minutes
+  Money: income, expenses, savings
+  Mood: count of each mood
+  Change from the previous period, in percentage points
+Charts: daily bars (week), heat map (month), monthly line (year).
+Summary sentence, built from your numbers, for example:
+"This week you completed 24 of 30 items (80%), 6 points higher than
+last week. Reading was your strongest habit."
+With no earlier data, the comparison is hidden.
+
+PART 6: FEATURE LIST
+ 1. First-time setup
+ 2. Scenes that follow the time of day
+ 3. Greeting and word of the year
+ 4. Add, edit and delete habits
+ 5. Daily to-do list
+ 6. Streaks
+ 7. Points and levels
+ 8. Today's completion card
+ 9. Success rate card
+10. Goals completed card
+11. Habit tracker
+12. Mood picker
+13. Journal
+14. In-planner notifications
+15. Progress page: today, week, month, year
+16. Calendar
+17. Water tracker
+18. Sleep and steps
+19. Workout log
+20. Meals and groceries
+21. Yearly goals
+22. Income and expenses
+23. Savings jar
+24. Content planner
+25. Vision board
+26. Year in dots
+27. Monthly reset
+28. Theme colours and dark mode
+29. Movable dashboard blocks
+30. Phone and laptop layout
+31. Automatic saving and backup
+32. Sounds, confetti and growing garden 
+
+make this a proper very detailed logic and design txt 
+
+add priority too 
+
+add calendar make it smart with phone nd laptop notification pushing nd not only for 2027 but in general to track every year
+
+
+trckr design 
+
+
+TRCKR: ALL-YEAR PERSONAL PLANNER
+Product, Logic, UI/UX, Motion and Notification Specification
+Version 1.0 | Matches database schema v0.1.1 (v2 + Resources)
+
+CONTENTS
+  1  Product idea            10  Smart calendar
+  2  Design direction        11  Notifications (phone and laptop)
+  3  Design system           12  Resources (file manager)
+  4  Motion                  13  Saving, sync, privacy, backup
+  5  3D                      14  States, accessibility, speed
+  6  Video, imagery, sound   15  Recommended technology
+  7  Responsive layout       16  Build order
+  8  Screens                 17  Gaps to fix in the current schema
+  9  Logic and priority      18  Open decisions
+
+======================================================================
+1. PRODUCT IDEA
+======================================================================
+One calm place to plan any day of any year and see clearly how far you
+have come.
+
+Core loop:  Plan > Do > Tick > Earn points > See progress > Review
+
+The planner is not tied to 2027. It works for every year. A user's history
+builds up year after year and can be compared.
+
+Product rules
+  1. Today is always one tap away.
+  2. Adding anything takes under 5 seconds.
+  3. Every number can be explained. Tapping it shows how it was calculated.
+  4. Nothing is lost silently. Failed saves and deletions are recoverable
+     wherever the database allows it.
+  5. Beauty never slows the user down. No animation blocks a tap.
+
+======================================================================
+2. DESIGN DIRECTION: "THE LIVING GARDEN YEAR"
+======================================================================
+2.1 The one memorable idea
+Your year is a garden that grows from what you actually do. Each finished
+day plants something. It is the signature visual of the product. Everything
+around it stays quiet, so it stands out.
+
+2.2 What luxury means here
+  - Space and calm, not decoration.
+  - Excellent typography and exact alignment.
+  - Instant response to every touch.
+  - Soft, physical, consistent movement.
+  - Real content and real numbers, never filler.
+
+2.3 Rules so it does not look auto-generated
+  - Do not put everything in identical rounded cards. Use open lists,
+    thin dividers and full-width scenes. Cards are only for separate objects.
+  - Give each screen its own composition. Dashboard is a layered scene,
+    Calendar is a precise grid, Journal is a sheet of paper.
+  - No purple gradients, glowing blobs or glass effect on every panel.
+  - No emoji as interface icons.
+  - No fade-and-slide-up on every section.
+  - No all-capital labels above headings.
+  - Use one custom icon set and one set of hand-drawn plant artwork.
+  - Allow small organic variation (leaf angles, plant heights), but keep
+    text, buttons and grids perfectly aligned.
+  - Write plain, specific copy. "Add a habit", not "Start your journey".
+
+======================================================================
+3. DESIGN SYSTEM
+======================================================================
+3.1 Colours, light mode
+  Paper (background)      #F7F3EC
+  Surface                 #FFFFFF
+  Ink (text)              #24362F
+  Muted text              #52635C
+  Sage (decoration)       #5F8D6E
+  Deep sage (buttons)     #47705A   readable with white text
+  Apricot (warmth)        #E9A178   decoration only, never small text
+  Mist blue (calm)        #8FB3C9   charts, water, sleep
+  Divider                 #E4DDD1
+
+3.2 Colours, dark mode ("night garden")
+  Background #17201C | Surface #212C27 | Raised #2A3731
+  Text #EDF2EE | Muted #A9B8B0 | Accent #8FC3A1 | Divider #33423B
+
+3.3 Priority colours (always paired with an icon and a word)
+  Critical  #B4483B   filled diamond
+  High      #A85F1F   up triangle
+  Normal    #47705A   circle
+  Low       #5B6B73   hollow circle
+  In dark mode use lighter tints of the same hues.
+
+3.4 Type
+  Headings: Fraunces. Text and controls: Manrope.
+  Numbers in tables and counters use tabular figures.
+  Scale (px): 13, 15, 17, 21, 28, 38, 56.
+  Body 17 on phone, 15-17 on laptop. Line length under 75 characters.
+
+3.5 Space, shape, depth
+  Spacing: 4, 8, 16, 24, 32, 48, 64, 96
+  Corners: inputs 10 | cards 18 | sheets 28 | chips fully round
+  Depth levels: 0 flat, 1 resting card, 2 hovered or dragged, 3 dialog
+  Shadows are soft and tinted green, not flat grey.
+  Touch targets: at least 44 x 44 px.
+
+3.6 Components
+  Button (primary, quiet, destructive), check circle, input, date and time
+  picker, priority picker, chip, tabs, segmented control, bottom sheet,
+  side panel, dialog, toast with Undo, progress ring, progress bar,
+  streak flame, calendar cell, event block, empty state, skeleton loader.
+  Each has: default, hover, pressed, focused, disabled, loading, error.
+
+======================================================================
+4. MOTION
+======================================================================
+4.1 Timing
+  Instant   100 ms   press, hover
+  Quick     180 ms   chips, toggles, menus
+  Standard  280 ms   sheets, cards, tab changes
+  Scene     600 ms   page and scene changes
+  Celebrate 1200 ms  level up, goal completed
+
+  Enter: cubic-bezier(0.22, 1, 0.36, 1)
+  Exit:  cubic-bezier(0.4, 0, 1, 1), about 30% faster than entry
+  Drag and release: spring, stiffness 300, damping 30
+
+4.2 Key interactions
+  Tick a habit
+    Circle presses in > tick draws itself > row softens > points float to
+    the score > one leaf unfolds in the garden. Total under 700 ms.
+    The next item can be ticked immediately.
+  Untick
+    The same in reverse, quietly, with no celebration.
+  Add an item
+    New row grows from the add box into its place.
+  Open an item
+    The card expands into the detail view (shared-element transition).
+    Closing returns it to the same spot.
+  Change tab
+    Content slides in the direction of the tab. The marker glides.
+  Change calendar view
+    Month zooms into week, week zooms into day.
+  Change month
+    Swipe or slide sideways, following the finger.
+  Delete
+    Row collapses. Toast offers Undo for 6 seconds.
+  Reorder dashboard blocks
+    Block lifts, others move aside, it settles with a small spring.
+  Numbers
+    Count from old value to new in 400 ms. Charts morph, not redraw.
+  Level up
+    Garden blooms, brief petals, new level number. Tap to skip.
+  Goal completed
+    The goal ring closes and becomes a flower.
+
+4.3 Rules
+  - Motion shows what changed. It does not decorate.
+  - Animate position, scale and opacity. Avoid animating layout sizes.
+  - Aim for 60 frames per second.
+  - Never hijack normal scrolling inside the app.
+  - "Reduce motion" (device or profile setting) replaces movement with
+    short fades, stops video autoplay and shows a still garden.
+
+======================================================================
+5. 3D
+======================================================================
+5.1 Year garden (signature)
+  - A small floating island in soft, low-detail 3D.
+  - 12 beds for 12 months, one planting spot per day (365 or 366).
+  - Day score decides the plant:
+        no plan       bare soil
+        1-39%         sprout
+        40-79%        leafy plant
+        80-100%       flower
+        0%            resting seed (never a dead plant, no guilt)
+  - Priority does not change plant size, so the garden cannot be gamed.
+  - Drag to rotate, pinch or scroll to zoom, tap a plant to open that day.
+  - Lighting follows the scene: morning, afternoon, evening, night.
+  - A year selector switches between gardens.
+
+5.2 Smaller depth effects
+  - Dashboard header: 3 to 4 parallax layers (sky, hills, plants) that move
+    slightly with pointer or phone tilt (tilt only with permission).
+  - Goal cards: tilt up to 4 degrees on laptop hover.
+  - Year in dots: dots lift slightly under the pointer.
+
+5.3 Never use 3D for
+  Forms, lists, calendar text, money figures or settings.
+
+5.4 Performance
+  - Load 3D only after the page is usable.
+  - Model and textures under 2 MB in total.
+  - Reuse (instance) repeated plants.
+  - Pause when off screen or the tab is hidden.
+  - Weak device or no WebGL: show a rendered 2D image of the same garden.
+  - A list view of the same data exists for screen readers and keyboards.
+
+======================================================================
+6. VIDEO, IMAGERY, SOUND
+======================================================================
+6.1 Where video is used
+  - Public landing page: one hero film of 8-12 s showing a day in the
+    product, and 2-3 short feature clips.
+  - Sign-in and onboarding: one gentle garden loop.
+  - Optional scene loops behind the dashboard header (off by default on
+    mobile data).
+  Not used behind forms, lists or the calendar.
+
+6.2 Video rules
+  Muted, looped, plays inline, with a still poster image. WebM plus MP4.
+  Under 3 MB per loop, 1080p maximum, 720p for phones. Pause button.
+  Load only when visible. No autoplay with reduced motion or data saver.
+  Use footage you made or are licensed to use.
+
+6.3 Imagery
+  One illustration style for plants and empty states. User photos appear
+  only in the vision board and content planner.
+
+6.4 Sound (off by default, as in the database)
+  Soft tick, two-note level up, short goal chime. Each under 1 second.
+
+======================================================================
+7. RESPONSIVE LAYOUT
+======================================================================
+  Phone    320-599 px   one column, bottom bar, bottom sheets
+  Tablet   600-1023 px  two columns, narrow icon rail
+  Laptop   1024-1439    side menu, 2-3 columns, side panel for details
+  Wide     1440 px+     content width capped near 1360 px
+
+Phone bottom bar: Today, Calendar, Add (centre), Progress, More.
+Health moves under More so that Add is always within thumb reach.
+
+Laptop side menu:
+  Plan:    Dashboard, Calendar, Goals, Monthly reset
+  Track:   Progress, Health, Finances, Year garden
+  Create:  Content, Vision board, Resources
+  Bottom:  Settings
+
+Gestures (each also has a visible button)
+  Swipe right: done | Swipe left: move or delete | Long press: drag
+
+Laptop shortcuts
+  N new | T today | / search | D, W, M, Y calendar views | Esc close
+  Ctrl or Cmd + K command box
+
+Respect phone safe areas (notch and home bar). Support landscape and 200%
+text zoom.
+
+======================================================================
+8. SCREENS
+======================================================================
+8.1 Landing page (public)
+  Hero: the 3D garden growing through a year, with "Sign up" and "See how
+  it works". Then: a live demo where visitors tick three sample habits and
+  watch plants grow; calendar and reminders; progress; privacy; sign up.
+  This is the only place with scroll-driven animation.
+
+8.2 First-time setup (skippable, under 1 minute)
+  Name > time zone (detected, confirm) > word of the year > up to 3 habits
+  > theme > notifications (ask only after explaining why).
+
+8.3 Dashboard, top to bottom
+  1. Scene header: greeting, date, word of the year, garden
+  2. Streak, points, level, bar to the next level
+  3. Quick add (task, habit, event)
+  4. Three figures: today %, success rate, goals completed
+  5. Today: timeline of events and timed tasks, then tasks by priority
+  6. Habit tracker
+  7. Mood and journal
+  8. Notifications
+  9. Health summary
+  Blocks can be moved or hidden. Laptop: main column 2/3 (today, habits),
+  side column 1/3 (mood, notifications, health).
+
+8.4 Calendar            see section 10
+
+8.5 Habits and tasks
+  Habit: name, category, schedule (daily, chosen weekdays, every N days),
+  start, end, priority, target, duration, linked goal, reminder time.
+  Task: title, notes, date, time, duration, priority, repeat, goal,
+  reminder.
+
+8.6 Goals
+  Ring per goal, percentage, expected percentage marker, status,
+  milestones, progress history, linked habits and tasks.
+
+8.7 Progress
+  Tabs: Today, Week, Month, Year, All years.
+  Items done out of planned; average completion; current and best streak;
+  points and level; strongest and weakest habit; goals; average water,
+  sleep, steps; workout minutes; income, expenses, savings; mood counts;
+  change from the previous period in percentage points.
+  Charts: daily bars (week), heat map (month), monthly line (year),
+  yearly comparison (all years).
+  Summary sentence built only from real numbers, for example:
+  "This week you completed 24 of 30 items (80%), 6 points higher than last
+  week. Reading was your strongest habit."
+  No earlier data: hide the comparison.
+
+8.8 Health
+  Water glasses that fill, sleep slider, steps, workouts, meals, weight.
+  Values are entered by hand. Automatic phone or watch sync is not part of
+  this web version.
+
+8.9 Finances
+  Income, expense, balance, categories, savings jar that fills. Show totals
+  separately for each currency. Never add different currencies together.
+
+8.10 Content planner
+  Idea > Draft > Ready > Published (or Cancelled). Board and calendar views.
+
+8.11 Vision board
+  Free canvas: drag, resize, caption, description for screen readers, link
+  to a goal. On phones it becomes a tidy two-column grid with a canvas mode.
+
+8.12 Year view
+  Garden or dots. Choose any year. Tap a day to open it.
+
+8.13 Monthly reset
+  A calm 4-step flow: what went well, what was difficult, what changes,
+  what carries forward. Yearly review uses the same flow.
+
+8.14 Search
+  One box for tasks, events, journal, habits, goals, folders and files.
+
+8.15 Settings
+  Profile, theme and colours, scenes, targets, week start, date format,
+  currency, time zone, default priority, default calendar view, sound,
+  reduced motion, notifications, devices, backup, account.
+
+======================================================================
+9. LOGIC AND PRIORITY
+======================================================================
+9.1 Dates
+  - A day changes at midnight in the user's chosen time zone.
+  - Weeks start on the user's chosen day (default Monday).
+  - Leap years have 366 days.
+  - History is never reset at New Year. Streak continues across years.
+  - Each year has its own word, theme, goals view, garden and review.
+    (See section 17 about storing a word for each year.)
+
+9.2 Priority levels
+  Critical   must happen. Use rarely.
+  High       important today.
+  Normal     default (changeable in Settings).
+  Low        nice to do.
+
+  Applies to: tasks, habits, goals, calendar events.
+
+  Sort order within a day:
+    1. Overdue, Critical first, then High, Normal, Low
+    2. Timed items by start time (priority breaks ties)
+    3. Untimed items by priority, then creation time
+    4. Done items at the bottom
+
+  Behaviour
+    Level     Default task reminder            If unfinished
+    Critical  1 day before + 1 hour before     follow-up after 2 hours
+    High      1 hour before                    included in evening summary
+    Normal    at start time                    included in evening summary
+    Low       none                             shown in app only
+  Untimed tasks use 09:00 as their reminder time (editable).
+  The user can override any reminder.
+
+  Gentle guard: if more than 3 items on one day are Critical, say
+  "4 critical items today. Keep the ones that truly cannot wait?"
+
+  Priority does not change points, day % or streaks.
+
+9.3 What counts for a day
+  planned = habits scheduled that day + tasks dated that day
+            (cancelled and deleted tasks excluded)
+  done    = how many of those are ticked
+  day %   = done / planned x 100
+  Planned = 0: no score, left out of averages.
+  Calendar events do not count. (Database: daily_scores)
+
+9.4 Points and level
+  points  = 10 x habit ticks + 5 x completed tasks
+  level   = 1 + whole part of (points / 500)
+  to next = 500 - remainder of (points / 500)
+  Example: 40 ticks + 30 tasks = 550 points, level 2, 450 to go.
+  (Database: my_points)
+
+9.5 Streak
+  Successful day = 80% or more.
+  Current streak counts successful days back from yesterday, plus today once
+  it reaches 80%. A finished day below 80% ends it. Days with nothing
+  planned are skipped. Best streak is kept. (Database: my_streaks)
+
+9.6 Success rate
+  Average of day % over finished days that had a plan. Today excluded.
+  Example: 100, 60, 80 gives 80%. (Database: success_rate)
+
+9.7 Habits
+  habit % = days ticked / days the habit was due so far x 100
+  - Future dates are locked.
+  - Ticking a date is allowed only if the habit was due on it.
+  - Changing the schedule does not rewrite earlier scores.
+  - Pause: save a pause period with start and end.
+  - Archive: stops the habit, keeps history.
+  - Delete: stops from today, keeps history. Asks first.
+
+9.8 Tasks
+  - An unfinished task stays on its date and shows as overdue.
+  - "Move to today" changes its date. The original date and each move are
+    recorded.
+  - Repeating tasks: the app creates the next occurrence.
+
+9.9 Goals
+  goal %     = current / target x 100, maximum 100 (target above 0)
+  total      = average of all goal %
+  completed  = goals at 100% or marked completed
+  expected % = days passed in the goal's period / total days in it x 100
+  No start date: the period begins 1 January of the target year.
+  No target date: it ends 31 December of the start year.
+  Done: 100%. On track: goal % is at least expected %. Otherwise Behind.
+  (Database: goal_progress)
+
+9.10 Health
+  Defaults: water 8 glasses, steps 8,000. Both editable.
+  Sleep 0-24 hours. Empty days are not counted as zero.
+
+9.11 Money
+  balance = income - expenses (per currency)
+  jar %   = (deposits - withdrawals) / target x 100, limited to 0-100
+
+9.12 Scenes
+  Morning 05:00-11:59 | Afternoon 12:00-16:59 | Evening 17:00-20:59
+  Night 21:00-04:59. A manual choice holds until set back to Auto.
+
+======================================================================
+10. SMART CALENDAR
+======================================================================
+10.1 Views
+  Day (timeline), Week, Month, Year (heat map), Agenda (list).
+  A year picker jumps to any year.
+
+10.2 What appears
+  Events, reminders, reviews, milestones, tasks, habits (as a small strip).
+  Each type has its own shape. Filters switch types and priorities on or off.
+
+10.3 Quick add in plain language
+  "Dentist Friday 4pm high remind 1 hour before"
+  becomes: title Dentist, date, 16:00, priority High, reminder 60 minutes.
+  "Gym every Mon Wed Fri 7am" creates a repeating item.
+  Always show what was understood as editable chips before saving.
+  First version: rule-based reading of dates, times, repeats and priority.
+
+10.4 Smart behaviour (all explainable, all optional)
+  - Clash warning when two timed items overlap.
+  - Suggest the next free slot, inside waking hours, for a task with a
+    duration.
+  - Overload hint when planned time exceeds available time.
+  - Offer to move unfinished Critical and High tasks each morning.
+    Never move anything without a tap.
+  - Suggest a reminder time from when the user usually ticks that habit
+    (needs at least 14 ticks).
+  - Show birthdays and anniversaries as yearly repeats.
+
+10.5 Repeating events
+  Daily, weekly, monthly, yearly, custom (standard RRULE format).
+  Editing asks: only this one, this and following, or all.
+  "Only this one" is stored as an exception.
+  "This and following" ends the old series and starts a new one.
+  Monthly on day 31 and yearly on 29 February: ask the user whether to skip
+  short months or use the last day.
+
+10.6 Time zones
+  Each event keeps its own time zone. Timed events display in the user's
+  current zone. All-day events keep their date. Repeats keep the same local
+  clock time through daylight saving changes.
+
+10.7 Interaction
+  Laptop: drag to move, drag the edge to resize, drag on empty space to
+  create. Phone: tap to create, long press to drag. Every drag has Undo and
+  a non-drag alternative.
+
+10.8 Other calendars (later phase)
+  Import or subscribe to ICS files, read-only at first. Two-way Google or
+  Outlook sync is a separate project.
+
+======================================================================
+11. NOTIFICATIONS (PHONE AND LAPTOP)
+======================================================================
+11.1 How it works
+  1. User turns on notifications on a device.
+  2. A service worker registers for Web Push (VAPID keys).
+  3. The device is saved with register_device.
+  4. A server job runs every minute and calls claim_due_reminders.
+  5. An Edge Function sends the push to each enabled device.
+  6. The result is recorded as sent or failed.
+  7. Tapping the notification opens that exact item.
+  Push can arrive when the site is closed. Delivery and timing depend on the
+  device, browser, network and power-saving settings, so it is not a
+  guaranteed alarm clock.
+
+11.2 Device notes
+  Android: Chrome and other supporting browsers.
+  iPhone and iPad: iOS 16.4 or later, and the site must first be added to
+  the Home Screen. Show a short picture guide.
+  Laptop: supported browsers; the browser may need to be running.
+  Build the site as an installable web app (PWA) with icon and offline page.
+
+11.3 Types
+  Item reminder (task, event, habit, review, custom)
+  Morning brief (default 08:00): today's top 3 and event count
+  Evening check (default 18:00): items left, streak at risk if below 80%
+  Monthly reset: from day 28
+  Yearly review: late December
+  Celebration: level up or goal completed
+  Each type has its own on/off switch. Briefs are off until chosen.
+
+11.4 Rules
+  - Quiet hours hold reminders until they end.
+  - The same reminder is never created twice (dedup key).
+  - Completed, cancelled or deleted items send nothing.
+  - Lock screen text is private by default: "You have a planner reminder".
+    Titles appear only if the user turns on detailed preview.
+  - Group several reminders due together into one.
+  - Suggested limit: 8 automatic nudges a day. Reminders the user set
+    themselves are never dropped.
+  - Actions where supported: Done, Snooze 10 min. Otherwise open the item.
+  - Remove a device subscription when the push service says it expired.
+  - Retry temporary failures up to 3 times. Drop stale reminders.
+  - Every notification also appears in the in-app list.
+
+11.5 Permission manners
+  Never ask on first page load. Ask after the user sets a first reminder.
+  If blocked, explain how to re-enable it in device settings.
+
+======================================================================
+12. RESOURCES (PERSONAL FILE MANAGER)
+======================================================================
+  - Folders up to 32 levels, with icon and colour.
+  - Types: PDF, DOCX, TXT, JPG, PNG, WebP, SVG, MP4, MOV, WebM, MP3, WAV,
+    M4A, XLSX, CSV, PPTX, ZIP.
+  - 1 GB default quota per user. 50 MB per file.
+  - Upload: reserve > upload > server checks the file > Ready.
+    Show progress, Cancel and Retry. At most 20 unfinished uploads.
+  - Grid and list views, preview, favourites, tags, recent, search.
+  - Recently Deleted: restore, or delete for ever in a second step.
+  - SVG is downloaded, never shown inline.
+  - Storage meter includes trash and files awaiting cleanup.
+  - Two Edge Functions are required: upload validation and cleanup.
+
+======================================================================
+13. SAVING, SYNC, PRIVACY, BACKUP
+======================================================================
+  - Autosave about 800 ms after typing stops. Show Saving, Saved, Failed.
+  - Ticks update the screen at once and roll back with a message if the
+    server refuses.
+  - Offline: queue changes, show "Offline, will sync", send when back.
+  - Edit conflict (version number differs): show both, let the user choose.
+  - Each user sees only their own data (row level security).
+  - Secret server keys never go to the browser.
+  - Export all records. File contents are not inside the export, so offer a
+    separate file download.
+  - Account deletion with clear confirmation.
+
+======================================================================
+14. STATES, ACCESSIBILITY, SPEED
+======================================================================
+14.1 States
+  Empty:   one hint and one button ("Add your first habit")
+  Loading: skeletons shaped like the content
+  Done:    row softens and shows a tick
+  Failed:  what happened, Retry; typed text stays
+  Delete:  confirm for permanent actions, Undo for reversible ones
+
+14.2 Accessibility (target WCAG 2.2 AA)
+  Keyboard use for everything, visible focus, labels on icons, never colour
+  alone, text alternatives for charts and garden, reduced motion.
+
+14.3 Speed targets
+  Main content visible within 2.5 s on a mid-range phone.
+  Response to a tap within 200 ms. No visible layout jumping.
+  Test on a real low-cost Android phone and an iPhone.
+
+======================================================================
+15. RECOMMENDED TECHNOLOGY
+======================================================================
+  App:       Next.js (React) with TypeScript
+  Styling:   Tailwind CSS with the tokens in section 3
+  Motion:    Motion (formerly Framer Motion); GSAP for the landing page only
+  3D:        Three.js through React Three Fiber; models made in Blender
+  Data:      Supabase (Auth, Postgres, Storage, Realtime, Edge Functions,
+             Cron)
+  Calendar:  an established calendar library or a custom grid; an RRULE
+             library for repeats
+  Push:      service worker + Web Push
+  Testing:   Playwright, Lighthouse, real devices
+
+======================================================================
+16. BUILD ORDER
+======================================================================
+  1  Design tokens, components, sign-in, app shell
+  2  Habits, tasks, priority, dashboard, points, streaks
+  3  Calendar, repeats, quick add
+  4  Reminders and push on real devices
+  5  Progress, goals, journal, reviews
+  6  Health, money, content, vision board
+  7  Resources
+  8  3D garden, scenes, landing page, video, sound
+  9  Accessibility, speed and security testing
+  Build the simple 2D version of each screen first, then add polish.
+
+======================================================================
+17. GAPS TO FIX IN THE CURRENT SCHEMA (v0.1.1)
+======================================================================
+Found by reading the SQL. It has not been run or tested here.
+
+  1. Only habit reminders get next_fire_at calculated automatically. Task,
+     event and review reminders need it set by the app or a new trigger, and
+     recalculated when the item's time changes.
+  2. After a reminder for a repeating event fires, it is switched off. The
+     server must set the next time and switch it on again.
+  3. Quiet hours hold every priority. Letting Critical through needs a change
+     to claim_due_reminders. Keep that optional and off by default.
+  4. Setting a habit's status to "paused" does not stop it counting in
+     scores. Also create a habit_pauses row, and close it on resume.
+  5. There is a restore function for Resources only. Planner data can be
+     exported but not restored until an import function is written.
+  6. The sender must handle pending and failed notifications, or a crash
+     after claiming loses the push.
+  7. New profiles default to UTC. Save the real time zone during setup, or
+     the day will change at 05:30 in India.
+  8. word_of_year and annual_theme hold one value. For many years, add a
+     table keyed by user and year.
+  9. Streaks recalculate from the very first day each time. Test with
+     several years of data; add cached daily scores if slow.
+ 10. There is no setting for morning brief, evening check or per-type
+     switches. These can live in notification_preferences, but the server
+     job that creates them must be written.
+ 11. calendar_items does not expand repeats, include habits, or give times
+     for timed tasks. The app must do this.
+
+======================================================================
+18. OPEN DECISIONS
+======================================================================
+  1. Moving an unfinished task to today removes it from the old day's score,
+     which can repair a broken streak. Keep this forgiving behaviour, or
+     count it as missed on the original date?
+  2. Should Critical reminders be allowed during quiet hours?
+  3. Web app only, or native phone apps later? Native is needed for reliable
+     alarms, home screen widgets and health sync.
+  4. Are the reference videos' effects for the landing page, the app, or both?
+
+END OF DOCUMENT
