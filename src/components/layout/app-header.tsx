@@ -77,7 +77,7 @@ export function AppHeader({
       <header
         data-garden-glass={isYearGarden ? "true" : undefined}
         className={cn(
-          "z-40 flex items-center justify-between gap-3",
+          "z-40 flex shrink-0 items-center justify-between gap-3",
           isDashboard
             ? "sticky top-3 ml-auto mr-3 mt-3 w-fit justify-end bg-transparent tablet:mr-6 laptop:mr-10"
             : isYearGarden
