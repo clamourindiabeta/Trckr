@@ -96,29 +96,25 @@ const USER_BIRTHDAY_PLAYBOOK: ReadonlyArray<PlaybookItem> = [
     id: "zero-guilt",
     icon: "unplug",
     title: "Zero Work Guilt",
-    description:
-      "Leave the routine checklist alone today and do what genuinely makes you happy.",
+    description: "Rest & disconnect",
   },
   {
     id: "your-people",
     icon: "people",
-    title: "Celebrate With Your People",
-    description:
-      "Spend real time with family or friends who stood by you this year.",
+    title: "Be With Your People",
+    description: "Real time together",
   },
   {
     id: "treat-yourself",
     icon: "toast",
     title: "Treat Yourself",
-    description:
-      "Enjoy your favorite meal or something you've been putting off for months.",
+    description: "Indulge today",
   },
   {
     id: "quiet-reflection",
     icon: "compass",
-    title: "One Quiet Reflection",
-    description:
-      "Write down 1 thing you're proud of from this past year and 1 wish for the next.",
+    title: "Quiet Reflection",
+    description: "1 win, 1 wish",
   },
 ];
 
@@ -189,12 +185,12 @@ export function getTodayCelebration(
       badge: "YOUR SPECIAL DAY",
       headline: `Happy Birthday, ${firstName}!`,
       subtext:
-        "You made it through another full year of building and growing. Today is strictly about celebrating you.",
+        "Another full year of building, learning, and growing — today is yours.",
       reminderText:
-        "Remember: You did not build a life just to fill checkboxes. Pause, soak in today, and celebrate yourself.",
-      tint: "rose",
+        "No checkboxes today. Pause, celebrate, and soak it in.",
+      tint: "gold",
       playbook: USER_BIRTHDAY_PLAYBOOK,
-      primaryLabel: "I'm celebrating today",
+      primaryLabel: "Start Celebrating",
       secondaryLabel: "Plan a birthday outing",
       dismissLabel: "Remind me later",
       showConfetti: true,

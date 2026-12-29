@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuickAdd } from "@/components/quick-add/quick-add-context";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import {
@@ -29,14 +30,32 @@ export interface ExtraordinaryMilestoneModalProps {
 }
 
 const CONFETTI_PIECES: ReadonlyArray<{ left: string; dx: string; delay: string; color: string }> = [
-  { left: "12%", dx: "-24px", delay: "0ms", color: "#E6C275" },
-  { left: "24%", dx: "18px", delay: "80ms", color: "#E9A178" },
-  { left: "38%", dx: "-14px", delay: "140ms", color: "#8FC3A1" },
-  { left: "52%", dx: "22px", delay: "40ms", color: "#E6C275" },
-  { left: "66%", dx: "-20px", delay: "110ms", color: "#8FB3C9" },
-  { left: "78%", dx: "16px", delay: "60ms", color: "#E9A178" },
-  { left: "88%", dx: "-16px", delay: "160ms", color: "#E6C275" },
+  { left: "8%", dx: "-28px", delay: "0ms", color: "#C9A96E" },
+  { left: "18%", dx: "20px", delay: "60ms", color: "#6C8B7D" },
+  { left: "29%", dx: "-16px", delay: "120ms", color: "#D4B982" },
+  { left: "40%", dx: "24px", delay: "30ms", color: "#1E352F" },
+  { left: "51%", dx: "-18px", delay: "90ms", color: "#C9A96E" },
+  { left: "62%", dx: "22px", delay: "50ms", color: "#8DB09E" },
+  { left: "73%", dx: "-22px", delay: "130ms", color: "#E6C98B" },
+  { left: "83%", dx: "16px", delay: "70ms", color: "#6C8B7D" },
+  { left: "92%", dx: "-14px", delay: "150ms", color: "#C9A96E" },
 ];
+
+const SHIMMER_MOTES: ReadonlyArray<{ left: string; top: string; size: string; delay: number; duration: number }> = [
+  { left: "12%", top: "24%", size: "4px", delay: 0, duration: 4.5 },
+  { left: "26%", top: "62%", size: "3px", delay: 0.9, duration: 5.2 },
+  { left: "42%", top: "32%", size: "5px", delay: 1.6, duration: 4.8 },
+  { left: "58%", top: "54%", size: "3.5px", delay: 0.4, duration: 5.6 },
+  { left: "74%", top: "28%", size: "4px", delay: 1.2, duration: 4.2 },
+  { left: "86%", top: "60%", size: "3px", delay: 2.0, duration: 5.1 },
+];
+
+const BIRTHDAY_CARD_ART: Readonly<Record<string, string>> = {
+  "zero-guilt": "/images/birthday/zero-work-guilt.jpg",
+  "your-people": "/images/birthday/be-with-your-people.jpg",
+  "treat-yourself": "/images/birthday/treat-yourself.jpg",
+  "quiet-reflection": "/images/birthday/quiet-reflection.jpg",
+};
 
 function PlaybookIcon({ icon }: { icon: PlaybookIconKey }) {
   switch (icon) {
@@ -77,9 +96,14 @@ export function ExtraordinaryMilestoneModal({
   onActionFeedback,
 }: ExtraordinaryMilestoneModalProps) {
   const { openQuickAdd } = useQuickAdd();
+  const prefersReduced = useReducedMotion();
   const panelRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const titleId = useId();
   const descId = useId();
+
+  const [bursting, setBursting] = useState(false);
+  const [showAnimation, setShowAnimation] = useState(false);
 
   const resolved: TodayCelebration = occasion ?? {
     id: milestoneId,
@@ -97,7 +121,13 @@ export function ExtraordinaryMilestoneModal({
     showConfetti: true,
   };
 
+  const isUserBirthday = resolved.kind === "user_birthday";
+
   const handleDismiss = () => {
+    if (showAnimation) {
+      setShowAnimation(false);
+      return;
+    }
     if (resolved.kind === "extraordinary") {
       dismissMilestone(resolved.id);
     } else if (todayStr) {
@@ -106,7 +136,7 @@ export function ExtraordinaryMilestoneModal({
     onClose();
   };
 
-  useFocusTrap(open, panelRef, handleDismiss);
+  useFocusTrap(open && !showAnimation, panelRef, handleDismiss);
 
   useEffect(() => {
     if (!open) return;
@@ -114,11 +144,366 @@ export function ExtraordinaryMilestoneModal({
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prev;
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!showAnimation) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowAnimation(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showAnimation]);
+
   if (!open) return null;
 
+  const handlePrimary = () => {
+    if (resolved.kind === "extraordinary") {
+      markMilestoneCelebrated(resolved.id, milestoneTitle || resolved.headline);
+      onActionFeedback?.(`Celebration saved for "${milestoneTitle}". Enjoy the moment!`);
+      onClose();
+      return;
+    }
+    if (todayStr) {
+      markCelebrationSeenToday(resolved.id, todayStr);
+    }
+    if (isUserBirthday && !prefersReduced) {
+      setBursting(true);
+      onActionFeedback?.("Enjoy your day — wishing you warmth and joy.");
+      closeTimerRef.current = setTimeout(() => {
+        setBursting(false);
+        onClose();
+      }, 650);
+      return;
+    }
+    onActionFeedback?.("Enjoy today — wishing you warmth and joy.");
+    onClose();
+  };
+
+  const handleSecondary = () => {
+    if (resolved.kind === "extraordinary") {
+      markMilestoneCelebrated(resolved.id, milestoneTitle || resolved.headline);
+    } else if (todayStr) {
+      markCelebrationSeenToday(resolved.id, todayStr);
+    }
+    onClose();
+    openQuickAdd("task", {
+      dueDate: todayStr as `${number}-${number}-${number}` | undefined,
+      durationMinutes: 180,
+    });
+    onActionFeedback?.(
+      isUserBirthday
+        ? "Plan your birthday outing."
+        : "Add a 1–3 day celebration break to your schedule.",
+    );
+  };
+
+  const handleSnooze = () => {
+    if (resolved.kind === "extraordinary") {
+      snoozeMilestoneTomorrow(resolved.id);
+      onActionFeedback?.("We'll gently remind you tomorrow.");
+    } else if (todayStr) {
+      markCelebrationSeenToday(resolved.id, todayStr);
+    }
+    onClose();
+  };
+
+  // Dedicated low-text visual greenhouse Birthday Celebration modal
+  if (isUserBirthday) {
+    return (
+      <>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/35 p-3 backdrop-blur-md tablet:p-6"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) handleDismiss();
+          }}
+        >
+          <motion.div
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            tabIndex={-1}
+            initial={prefersReduced ? false : { opacity: 0, y: 14, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+            className="relative my-auto w-full max-w-[760px] overflow-hidden rounded-[28px] border border-white/80 bg-[#FAF7F1] text-ink shadow-[0_24px_64px_rgba(23,32,28,0.2)] outline-none"
+          >
+            {/* Gold & sage confetti burst on open or Start Celebrating */}
+            {(resolved.showConfetti || bursting) ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 z-20 h-60 overflow-hidden motion-reduce:hidden"
+              >
+                {CONFETTI_PIECES.map((piece, idx) => (
+                  <span
+                    key={`${bursting ? "b" : "i"}-${idx}`}
+                    className="milestone-confetti-piece absolute top-0 h-3 w-2 rounded-xs"
+                    style={
+                      {
+                        left: piece.left,
+                        backgroundColor: piece.color,
+                        animationDelay: piece.delay,
+                        "--confetti-dx": piece.dx,
+                      } as React.CSSProperties
+                    }
+                  />
+                ))}
+              </div>
+            ) : null}
+
+            {/* 1. Full-width Greenhouse Hero Banner */}
+            <div className="relative h-56 w-full overflow-hidden rounded-t-[28px] sm:h-64">
+              <motion.img
+                src="/images/birthday/hero-greenhouse.jpg"
+                alt="Sunlit botanical greenhouse prepared for a birthday celebration"
+                className="h-full w-full object-cover"
+                initial={prefersReduced ? false : { scale: 1.03 }}
+                animate={prefersReduced ? undefined : { scale: [1.03, 1.09, 1.03] }}
+                transition={{ duration: 20, repeat: Infinity, ease: "easeInOut" }}
+              />
+
+              {/* Warm golden scrim for crisp serif legibility */}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-[#1A211C]/78 via-[#1A211C]/28 to-[#1A211C]/18"
+              />
+
+              {/* Subtle floating golden shimmer motes */}
+              {!prefersReduced ? (
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+                  {SHIMMER_MOTES.map((m, i) => (
+                    <motion.span
+                      key={i}
+                      className="absolute rounded-full bg-[#F5DE9D]"
+                      style={{
+                        left: m.left,
+                        top: m.top,
+                        width: m.size,
+                        height: m.size,
+                        boxShadow: "0 0 10px rgba(245, 222, 157, 0.9)",
+                      }}
+                      animate={{
+                        y: [-6, -26, -6],
+                        opacity: [0.25, 0.85, 0.25],
+                      }}
+                      transition={{
+                        duration: m.duration,
+                        delay: m.delay,
+                        repeat: Infinity,
+                        ease: "easeInOut",
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : null}
+
+              {/* Close button */}
+              <button
+                type="button"
+                aria-label="Close birthday modal"
+                onClick={handleDismiss}
+                className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-white/30 bg-black/25 text-white backdrop-blur-md transition hover:bg-black/40 cursor-pointer"
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-4 w-4">
+                  <path d="M5 5l10 10M15 5L5 15" />
+                </svg>
+              </button>
+
+              {/* Hero title & Watch Birthday Animation CTA */}
+              <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 p-5 sm:flex-row sm:items-end sm:justify-between sm:p-7">
+                <div className="min-w-0">
+                  <span className="inline-flex items-center rounded-full border border-[#E6C98B]/50 bg-[#1A211C]/35 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#F3DFA4] backdrop-blur-md">
+                    {resolved.badge}
+                  </span>
+                  <h2
+                    id={titleId}
+                    className="mt-2 font-heading text-3xl font-medium leading-tight tracking-tight text-[#F8E7B9] drop-shadow-sm sm:text-4xl"
+                  >
+                    {resolved.headline}
+                  </h2>
+                  <p id={descId} className="sr-only">
+                    {resolved.subtext}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAnimation(true)}
+                  className="inline-flex min-h-[38px] w-fit shrink-0 items-center gap-2 rounded-full border border-white/35 bg-white/20 px-4 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/30 cursor-pointer"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" className="h-3 w-3">
+                    <path d="M4.5 2.8v10.4L13 8 4.5 2.8Z" />
+                  </svg>
+                  Watch Birthday Animation
+                </button>
+              </div>
+            </div>
+
+            {/* Body: 4 visual playbook cards + warm gold quote strip + footer */}
+            <div className="flex flex-col gap-5 p-5 sm:p-6">
+              {/* 2. 4 Visual Playbook Cards (minimal text, hover lift) */}
+              <div className="grid grid-cols-2 gap-3.5 md:grid-cols-4">
+                {resolved.playbook.map((item) => {
+                  const artSrc = BIRTHDAY_CARD_ART[item.id];
+                  return (
+                    <motion.article
+                      key={item.id}
+                      whileHover={prefersReduced ? undefined : { y: -3 }}
+                      transition={{ type: "spring", stiffness: 280, damping: 24 }}
+                      className="flex flex-col overflow-hidden rounded-2xl border border-[#E5DEC9] bg-white shadow-[0_3px_14px_rgba(23,32,28,0.04)]"
+                    >
+                      <div className="aspect-square w-full overflow-hidden bg-[#ECE7DC]">
+                        {artSrc ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={artSrc}
+                            alt={item.title}
+                            className="h-full w-full object-cover transition-transform duration-500 hover:scale-105"
+                          />
+                        ) : null}
+                      </div>
+                      <div className="flex flex-col gap-0.5 px-3 py-2.5 text-center">
+                        <span className="truncate font-heading text-sm font-medium leading-tight text-ink">
+                          {item.title}
+                        </span>
+                        <span className="truncate text-[11px] italic text-muted">
+                          {item.description}
+                        </span>
+                      </div>
+                    </motion.article>
+                  );
+                })}
+              </div>
+
+              {/* 3. Single-line warm gold quote strip */}
+              <p className="rounded-2xl border border-[#E4CFA0]/65 bg-gradient-to-r from-[#F9F2E1] via-[#FBF6E8] to-[#F6EED9] px-4 py-2.5 text-center text-xs font-medium text-[#6C5425]">
+                {resolved.reminderText}
+              </p>
+
+              {/* Footer actions */}
+              <div className="flex flex-col gap-2.5 border-t border-[var(--divider)]/70 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <button
+                    type="button"
+                    disabled={bursting}
+                    onClick={handlePrimary}
+                    className="inline-flex min-h-[42px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-5 text-xs font-semibold text-white shadow-sm transition hover:opacity-92 active:scale-[0.98] disabled:opacity-80 cursor-pointer"
+                  >
+                    {resolved.primaryLabel}
+                  </button>
+                  {resolved.secondaryLabel ? (
+                    <button
+                      type="button"
+                      onClick={handleSecondary}
+                      className="inline-flex min-h-[42px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-5 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] cursor-pointer"
+                    >
+                      {resolved.secondaryLabel}
+                    </button>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSnooze}
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-full px-3 text-xs font-medium text-muted underline-offset-4 hover:text-ink hover:underline cursor-pointer"
+                >
+                  {resolved.dismissLabel}
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        </div>
+
+        {/* Full-screen Birthday Greenhouse Animation Viewer */}
+        <AnimatePresence>
+          {showAnimation ? (
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Birthday greenhouse animation"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.35 }}
+              className="fixed inset-0 z-[60] flex items-center justify-center overflow-hidden bg-[#141A15]"
+              onClick={() => setShowAnimation(false)}
+            >
+              <motion.img
+                src="/images/birthday/hero-greenhouse.jpg"
+                alt=""
+                className="h-full w-full object-cover"
+                initial={{ scale: 1.02 }}
+                animate={prefersReduced ? undefined : { scale: [1.02, 1.14, 1.02], x: [0, -14, 0] }}
+                transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-[#101611]/75 via-transparent to-[#101611]/35"
+              />
+
+              {!prefersReduced ? (
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+                  {SHIMMER_MOTES.concat(SHIMMER_MOTES).map((m, i) => (
+                    <motion.span
+                      key={i}
+                      className="absolute rounded-full bg-[#F7E2A6]"
+                      style={{
+                        left: `${(i * 9 + 6) % 94}%`,
+                        bottom: "-10px",
+                        width: m.size,
+                        height: m.size,
+                        boxShadow: "0 0 12px rgba(247, 226, 166, 0.95)",
+                      }}
+                      animate={{
+                        y: [0, -760],
+                        opacity: [0, 0.9, 0.4, 0],
+                      }}
+                      transition={{
+                        duration: 7 + (i % 5),
+                        delay: i * 0.45,
+                        repeat: Infinity,
+                        ease: "easeOut",
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="relative z-10 flex flex-col items-center gap-3 px-6 text-center">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#F2DC9F]">
+                  Your Greenhouse Moment
+                </p>
+                <h2 className="font-heading text-4xl font-medium tracking-tight text-[#FCF0CC] drop-shadow-md sm:text-6xl">
+                  {resolved.headline}
+                </h2>
+                <p className="max-w-md text-sm text-white/85">
+                  {resolved.reminderText}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                aria-label="Close birthday animation"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowAnimation(false);
+                }}
+                className="absolute right-6 top-6 z-20 inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-white/35 bg-black/35 px-4 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-black/55 cursor-pointer"
+              >
+                Close
+              </button>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </>
+    );
+  }
+
+  // Standard festival / friend birthday / extraordinary milestone modal (Light mode)
   const isRose = resolved.tint === "rose";
   const isMist = resolved.tint === "mist";
 
@@ -146,48 +531,9 @@ export function ExtraordinaryMilestoneModal({
       ? "bg-mist-soft text-mist"
       : "bg-[var(--gold-surface)] text-[var(--gold-accent)]";
 
-  const handlePrimary = () => {
-    if (resolved.kind === "extraordinary") {
-      markMilestoneCelebrated(resolved.id, milestoneTitle || resolved.headline);
-      onActionFeedback?.(`Celebration saved for "${milestoneTitle}". Enjoy the moment!`);
-    } else if (todayStr) {
-      markCelebrationSeenToday(resolved.id, todayStr);
-      onActionFeedback?.("Enjoy today — wishing you warmth and joy.");
-    }
-    onClose();
-  };
-
-  const handleSecondary = () => {
-    if (resolved.kind === "extraordinary") {
-      markMilestoneCelebrated(resolved.id, milestoneTitle || resolved.headline);
-    } else if (todayStr) {
-      markCelebrationSeenToday(resolved.id, todayStr);
-    }
-    onClose();
-    openQuickAdd("task", {
-      dueDate: todayStr as `${number}-${number}-${number}` | undefined,
-      durationMinutes: 180,
-    });
-    onActionFeedback?.(
-      resolved.kind === "user_birthday"
-        ? "Plan your birthday outing."
-        : "Add a 1–3 day celebration break to your schedule.",
-    );
-  };
-
-  const handleSnooze = () => {
-    if (resolved.kind === "extraordinary") {
-      snoozeMilestoneTomorrow(resolved.id);
-      onActionFeedback?.("We'll gently remind you tomorrow.");
-    } else if (todayStr) {
-      markCelebrationSeenToday(resolved.id, todayStr);
-    }
-    onClose();
-  };
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/40 p-3 backdrop-blur-md tablet:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/35 p-3 backdrop-blur-md tablet:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) handleDismiss();
       }}
@@ -200,11 +546,10 @@ export function ExtraordinaryMilestoneModal({
         aria-describedby={descId}
         tabIndex={-1}
         className={cn(
-          "milestone-modal-enter relative my-auto w-full max-w-2xl overflow-hidden rounded-[28px] border bg-[var(--glass-bg-strong)] p-5 text-ink shadow-[var(--shadow-3)] outline-none backdrop-blur-2xl motion-reduce:animate-none tablet:p-8",
+          "milestone-modal-enter relative my-auto w-full max-w-2xl overflow-hidden rounded-[28px] border bg-white/95 p-5 text-ink shadow-[var(--shadow-3)] outline-none backdrop-blur-2xl motion-reduce:animate-none tablet:p-8",
           borderClass,
         )}
       >
-        {/* Subtle confetti burst (disabled under prefers-reduced-motion) */}
         {resolved.showConfetti ? (
           <div
             aria-hidden="true"
@@ -227,7 +572,6 @@ export function ExtraordinaryMilestoneModal({
           </div>
         ) : null}
 
-        {/* Close (X) button */}
         <button
           type="button"
           aria-label="Close celebration modal"
@@ -240,7 +584,6 @@ export function ExtraordinaryMilestoneModal({
         </button>
 
         <div className="relative flex flex-col gap-5">
-          {/* Top badge pill */}
           <span
             className={cn(
               "inline-flex w-fit items-center gap-1.5 rounded-full border px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em]",
@@ -253,7 +596,6 @@ export function ExtraordinaryMilestoneModal({
             {resolved.badge}
           </span>
 
-          {/* Headline + subtext */}
           <div className="flex flex-col gap-2 pr-8">
             <h2
               id={titleId}
@@ -266,7 +608,6 @@ export function ExtraordinaryMilestoneModal({
             </p>
           </div>
 
-          {/* Playbook cards (2x2 for 4 items, single card for friend birthday) */}
           {resolved.playbook.length > 0 ? (
             <div className="flex flex-col gap-2.5">
               {resolved.playbook.length > 1 ? (
@@ -307,7 +648,6 @@ export function ExtraordinaryMilestoneModal({
             </div>
           ) : null}
 
-          {/* Optional reminder strip */}
           {resolved.reminderText ? (
             <p
               className={cn(
@@ -319,7 +659,6 @@ export function ExtraordinaryMilestoneModal({
             </p>
           ) : null}
 
-          {/* Footer actions */}
           <div className="flex flex-col gap-2.5 border-t border-divider/70 pt-4 tablet:flex-row tablet:flex-wrap tablet:items-center tablet:justify-between">
             <div className="flex flex-col gap-2 tablet:flex-row tablet:items-center">
               <button

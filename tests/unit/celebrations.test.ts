@@ -19,7 +19,7 @@ describe("unified festival and birthday celebrations", () => {
     expect(res?.kind).toBe("user_birthday");
     expect(res?.headline).toBe("Happy Birthday, Sambhav!");
     expect(res?.badge).toBe("YOUR SPECIAL DAY");
-    expect(res?.tint).toBe("rose");
+    expect(res?.tint).toBe("gold");
   });
 
   it("prioritizes friend birthday over festivals and uses concise prompt", () => {

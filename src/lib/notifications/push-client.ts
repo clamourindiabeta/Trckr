@@ -10,15 +10,18 @@ export interface PushSubscriptionPayload {
 export const INVALID_VAPID_KEY_MESSAGE =
   "Invalid NEXT_PUBLIC_VAPID_PUBLIC_KEY — regenerate with npx web-push generate-vapid-keys";
 
+/** Strips accidental whitespace and wrapping quotes from env-provided VAPID keys. */
+export function sanitizeVapidPublicKey(rawKey: string | null | undefined): string {
+  if (!rawKey) return "";
+  return rawKey.trim().replace(/^["']+|["']+$/g, "").trim();
+}
+
 /**
  * Validates that a VAPID public key is clean base64url (no spaces, '@', quotes, etc.)
  * and decodes to an uncompressed P-256 public key (65 bytes).
  */
 export function validateVapidPublicKey(rawKey: string | null | undefined): string | null {
-  if (!rawKey) {
-    return "Push notifications are not configured yet (missing NEXT_PUBLIC_VAPID_PUBLIC_KEY).";
-  }
-  const key = rawKey.trim();
+  const key = sanitizeVapidPublicKey(rawKey);
   if (!key) {
     return "Push notifications are not configured yet (missing NEXT_PUBLIC_VAPID_PUBLIC_KEY).";
   }
@@ -42,7 +45,7 @@ export function validateVapidPublicKey(rawKey: string | null | undefined): strin
  * `PushManager.subscribe({ applicationServerKey })`.
  */
 export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const cleaned = base64String.trim();
+  const cleaned = sanitizeVapidPublicKey(base64String);
   if (cleaned.length === 0) {
     throw new Error("VAPID public key is empty.");
   }
@@ -161,7 +164,16 @@ export async function subscribeBrowserToPush(
       };
     }
 
-    const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey!);
+    if (!registration.pushManager) {
+      return {
+        ok: false,
+        reason: "unsupported",
+        error: "Push messaging is not supported in this browser.",
+      };
+    }
+
+    const vapidKey = sanitizeVapidPublicKey(vapidPublicKey);
+    const applicationServerKey = urlBase64ToUint8Array(vapidKey);
 
     // Reuse an existing subscription if present; otherwise create a fresh one.
     let pushSub = await registration.pushManager.getSubscription();
@@ -191,14 +203,25 @@ export async function subscribeBrowserToPush(
     return { ok: true, subscription: extracted };
   } catch (err) {
     console.error("Push subscribe error:", err);
+    const name = err instanceof Error ? err.name : "";
     const detail =
       err instanceof Error
-        ? `${err.name ? `${err.name}: ` : ""}${err.message}`.trim()
+        ? `${name ? `${name}: ` : ""}${err.message}`.trim()
         : String(err);
+
+    if (name === "AbortError" || /push service error|registration failed/i.test(detail)) {
+      return {
+        ok: false,
+        reason: "error",
+        error:
+          "Please ensure notifications are allowed in your browser settings. If you're testing locally, your browser may require HTTPS or reachable push services.",
+      };
+    }
+
     const friendly =
       /applicationServerKey|InvalidAccessError|InvalidCharacterError|atob/i.test(detail)
-        ? `${INVALID_VAPID_KEY_MESSAGE} (${detail})`
-        : `Push subscription failed: ${detail || "Unknown browser error."}`;
+        ? INVALID_VAPID_KEY_MESSAGE
+        : `Could not connect push notifications right now. Please try again.`;
     return {
       ok: false,
       reason: "error",
