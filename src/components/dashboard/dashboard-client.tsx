@@ -352,7 +352,7 @@ export function DashboardClient({
       {/* ATMOSPHERIC SCENE HEADER (aligned clear of floating sidebar on tablet/desktop) */}
       <section
         aria-label="Daily scene and greeting"
-        className="relative -mt-[64px] flex min-h-[340px] flex-col justify-between gap-5 overflow-hidden pb-14 pt-[80px] tablet:min-h-[380px] tablet:rounded-bl-[28px] tablet:pb-16 tablet:pt-[86px] laptop:min-h-[400px] laptop:pt-[90px]"
+        className="relative -mt-[64px] flex min-h-[340px] flex-col justify-between gap-5 overflow-hidden pb-14 pt-[80px] tablet:min-h-[320px] tablet:rounded-b-[28px] tablet:pb-10 tablet:pt-[86px] laptop:min-h-[340px] laptop:pb-10 laptop:pt-[90px]"
       >
         <SceneBackdrop
           scene={activeScene}
@@ -517,7 +517,7 @@ export function DashboardClient({
       </section>
 
       {/* 3-ROW LIGHT BENTO GRID */}
-      <div className="relative z-10 -mt-8 mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-3 pb-10 tablet:px-5 laptop:px-6">
+      <div className="relative z-10 -mt-8 mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-3 pb-10 tablet:mt-5 tablet:px-5 laptop:px-6">
         {actionError ? (
           <div
             role="alert"
