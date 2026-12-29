@@ -771,7 +771,7 @@ export function VisionGoalLinkModal({
               Link items to goals
             </h2>
             <p className="mt-0.5 text-xs text-muted">
-              Connect any Polaroid or note to an active trckr goal.
+              Connect any Polaroid or note to an active Aura goal.
             </p>
           </div>
           <button

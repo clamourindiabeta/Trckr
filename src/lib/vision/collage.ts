@@ -353,7 +353,7 @@ export const CURATED_VISION_SEEDS: ReadonlyArray<CuratedVisionSeed> = [
       pinned: false,
       accent: "mint",
       alt: "Sunlit desk workspace with potted plants, sketchbooks, and monitors",
-      goalHint: "Build trckr",
+      goalHint: "Build Aura",
       sticker: "tape",
     },
   },

@@ -1,4 +1,4 @@
-// Server-only grounded context retriever for TRCKR AI (/ai).
+// Server-only grounded context retriever for Aura (/ai).
 // Pulls real-time, user-scoped Supabase data and scores relevance by keyword/intent
 // so replies stay strictly grounded without requiring pgvector to be enabled first.
 
@@ -403,7 +403,7 @@ export async function retrieveTrckrContext(
   const promptContext =
     selected.length > 0
       ? selected.map((b) => `[${b.source.id}] (${b.source.type}) ${b.text}`).join("\n")
-      : "(No matching records found in this user's TRCKR account yet.)";
+      : "(No matching records found in this user's Aura account yet.)";
 
   return {
     today,

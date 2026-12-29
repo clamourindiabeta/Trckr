@@ -404,7 +404,7 @@ export function SettingsClient({
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "trckr-backup.json";
+      a.download = "aura-backup.json";
       a.click();
       URL.revokeObjectURL(url);
       show({ message: "Downloaded JSON backup.", tone: "success" });
@@ -1167,7 +1167,7 @@ export function SettingsClient({
                 Data &amp; Backup
               </h2>
               <p className="text-xs text-muted">
-                Export your entire TRCKR planner history as a portable JSON file.
+                Export your entire Aura planner history as a portable JSON file.
               </p>
             </div>
 

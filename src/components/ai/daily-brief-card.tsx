@@ -90,7 +90,7 @@ export function DailyBriefCard() {
         setFreshData({
           brief: "Focus on your highest-priority task and one habit today.",
           nextAction: "Open your task list",
-          reason: "TRCKR AI is briefly busy — quick local guidance shown instead.",
+          reason: "Aura is briefly busy — quick local guidance shown instead.",
           model: "local",
           source: "local",
         });
@@ -105,7 +105,7 @@ export function DailyBriefCard() {
       setFreshData({
         brief: "Start calm with your top pending task and a glass of water.",
         nextAction: "Check today's priorities",
-        reason: "Offline fallback shown while TRCKR AI reconnects.",
+        reason: "Offline fallback shown while Aura reconnects.",
         model: "local",
         source: "local",
       });

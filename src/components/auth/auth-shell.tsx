@@ -13,7 +13,7 @@ export function AuthShell({ title, subtitle, footer, children }: AuthShellProps)
     <main className="mx-auto flex min-h-[100svh] w-full max-w-md flex-col justify-center px-4 py-10 tablet:px-6">
       <div className="mb-6 flex flex-col gap-2 text-center">
         <span className="font-heading text-xl font-semibold tracking-tight text-sage-deep">
-          TRCKR
+          Aura
         </span>
         <h1 className="font-heading text-[28px] font-medium leading-tight text-ink">
           {title}

@@ -83,7 +83,7 @@ export function MobileBottomNav() {
         onClose={() => setMoreOpen(false)}
         variant="sheet"
         title="More"
-        description="Explore all TRCKR areas and settings."
+        description="Explore all Aura areas and settings."
       >
         <div className="grid grid-cols-1 gap-1">
           {MOBILE_MORE_ITEMS.map((item) => {

@@ -154,7 +154,7 @@ export async function POST() {
       source: "ai",
     } satisfies DailyBriefResult);
   } catch (err) {
-    console.error("TRCKR AI upstream error (daily-brief):", err);
+    console.error("Aura upstream error (daily-brief):", err);
     return NextResponse.json(
       buildLocalDailyBrief({
         taskCount: todosRes.data?.length ?? 0,

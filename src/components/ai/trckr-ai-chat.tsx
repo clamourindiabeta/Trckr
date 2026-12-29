@@ -222,7 +222,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as { error?: string };
         show({
-          message: errJson.error || "TRCKR AI is briefly busy. Please try again.",
+          message: errJson.error || "Aura is briefly busy. Please try again.",
           tone: "error",
         });
         return;
@@ -230,7 +230,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
       if (!res.body) {
         show({
-          message: "TRCKR AI returned an empty response.",
+          message: "Aura returned an empty response.",
           tone: "error",
         });
         return;
@@ -266,7 +266,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
           if (evt.type === "status") {
             setStatusLabel(
-              evt.phase === "rag" ? "Checking your TRCKR data..." : "Thinking...",
+              evt.phase === "rag" ? "Checking your Aura data..." : "Thinking...",
             );
           } else if (evt.type === "delta" && typeof evt.text === "string") {
             chunks.push(evt.text);
@@ -303,7 +303,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
           } else if (evt.type === "error") {
             show({
               message:
-                evt.error || "TRCKR AI is briefly busy. Please try again in a moment.",
+                evt.error || "Aura is briefly busy. Please try again in a moment.",
               tone: "error",
             });
           }
@@ -315,7 +315,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         return;
       }
       show({
-        message: "Connection issue while reaching TRCKR AI.",
+        message: "Connection issue while reaching Aura.",
         tone: "error",
       });
     } finally {
@@ -348,14 +348,14 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/favicon.svg"
-            alt="TRCKR logo"
+            alt="Aura logo"
             width={36}
             height={36}
             className="h-9 w-9 shrink-0 rounded-xl shadow-xs"
           />
           <div className="min-w-0">
             <h1 className="font-heading text-xl font-medium leading-tight tracking-tight text-ink sm:text-2xl">
-              TRCKR AI
+              Aura
             </h1>
             <p className="line-clamp-1 text-[11px] text-muted sm:text-xs">
               Grounded strictly in your tasks, habits, finances, goals, and resources.
@@ -377,7 +377,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
       {/* Main chat canvas (only this inner scroller scrolls) */}
       <section
-        aria-label="TRCKR AI conversation"
+        aria-label="Aura conversation"
         className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px] border border-white/80 bg-white/75 shadow-[0_8px_32px_rgba(23,32,28,0.045)] backdrop-blur-xl sm:rounded-[28px]"
       >
         <div
@@ -399,7 +399,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                   {firstName ? `How can I help, ${firstName}?` : "How can I help today?"}
                 </h2>
                 <p className="text-xs text-muted sm:text-sm">
-                  Ask general questions, brainstorm ideas, or query your workspace. Personal lookups always cite real TRCKR records.
+                  Ask general questions, brainstorm ideas, or query your workspace. Personal lookups always cite real Aura records.
                 </p>
               </div>
 
@@ -441,7 +441,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src="/favicon.svg"
-                          alt="TRCKR AI"
+                          alt="Aura"
                           width={28}
                           height={28}
                           className="mt-0.5 h-7 w-7 shrink-0 rounded-lg shadow-xs"
@@ -522,8 +522,8 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                 void sendMessage(input);
               }
             }}
-            placeholder="Ask TRCKR anything..."
-            aria-label="Message TRCKR AI"
+            placeholder="Ask Aura anything..."
+            aria-label="Message Aura"
             maxLength={1500}
             className="max-h-[144px] min-h-[44px] flex-1 resize-none overflow-y-hidden bg-transparent py-2.5 text-sm leading-6 text-ink placeholder:truncate placeholder:whitespace-nowrap placeholder:text-muted/75 outline-none disabled:opacity-60"
           />

@@ -543,7 +543,7 @@ export function VisionClient({ data }: VisionClientProps) {
       ctx.font = "italic 86px Georgia, serif";
       ctx.fillText("Bloom", w / 2, h / 2 + 54);
       ctx.font = "600 14px sans-serif";
-      ctx.fillText("2027 VISION BOARD · TRCKR", w / 2, h / 2 + 88);
+      ctx.fillText("2027 VISION BOARD · AURA", w / 2, h / 2 + 88);
       ctx.restore();
 
       // Render cards as Polaroid summaries
@@ -580,7 +580,7 @@ export function VisionClient({ data }: VisionClientProps) {
       });
 
       const link = document.createElement("a");
-      link.download = "trckr-vision-board-2027.png";
+      link.download = "aura-vision-board-2027.png";
       link.href = canvas.toDataURL("image/png");
       link.click();
       show({ message: "Downloaded vision board PNG.", tone: "success" });

@@ -36,7 +36,7 @@ export function buildPushPayload(params: {
   if (!params.detailedPreview) {
     return {
       title: PRIVATE_REMINDER_TITLE,
-      body: "Open TRCKR to view your reminder.",
+      body: "Open Aura to view your reminder.",
       url: safeUrl,
       tag,
       icon: "/icons/icon-192.png",
@@ -46,7 +46,7 @@ export function buildPushPayload(params: {
 
   return {
     title: params.title?.trim() || PRIVATE_REMINDER_TITLE,
-    body: params.body?.trim() || "Open TRCKR to view your reminder.",
+    body: params.body?.trim() || "Open Aura to view your reminder.",
     url: safeUrl,
     tag,
     icon: "/icons/icon-192.png",

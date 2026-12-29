@@ -120,7 +120,7 @@ export function AppHeader({
             ) : null}
           </div>
         ) : (
-          <span className="sr-only">TRCKR Dashboard</span>
+          <span className="sr-only">Aura Dashboard</span>
         )}
 
         {/* CENTER ZONE — Command / Global Search Pill */}

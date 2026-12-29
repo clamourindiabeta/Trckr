@@ -370,7 +370,7 @@ export function formatWrappedShareText(
     data.financeSummary.currency,
   );
   return [
-    `TRCKR Month Wrapped · ${monthLabel}`,
+    `Aura Month Wrapped · ${monthLabel}`,
     `Habit score: ${habitScore}`,
     `Steps: ${data.healthSummary.totalSteps.toLocaleString()}`,
     `Sleep avg: ${sleepAvg} / ${data.healthSummary.sleepTargetHours}h`,

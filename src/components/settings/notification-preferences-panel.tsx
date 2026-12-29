@@ -1,8 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { StatusIndicator } from "@/components/shared/status-indicator";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Toggle } from "@/components/ui/toggle";
 import {
@@ -116,7 +114,7 @@ export function NotificationPreferencesPanel({
   const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null);
   const [subBusy, setSubBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
-  const [subError, setSubError] = useState<string | null>(null);
+  const [subNotice, setSubNotice] = useState<string | null>(null);
   const [subSuccess, setSubSuccess] = useState<string | null>(null);
 
   const isSubscribed = Boolean(currentEndpoint);
@@ -128,6 +126,7 @@ export function NotificationPreferencesPanel({
     getServerCapability,
   );
   const effectivePermission = permissionOverride ?? baseCapability.permission;
+  const connected = isSubscribed && effectivePermission === "granted";
 
   const refreshDevices = useCallback(async () => {
     const res = await listConnectedDevicesAction();
@@ -149,7 +148,7 @@ export function NotificationPreferencesPanel({
 
   const handleEnableDevice = async () => {
     if (subBusy) return;
-    setSubError(null);
+    setSubNotice(null);
     setSubSuccess(null);
     setSubBusy(true);
     try {
@@ -158,13 +157,13 @@ export function NotificationPreferencesPanel({
         if (subResult.reason === "denied") {
           setPermissionOverride("denied");
         }
-        setSubError(subResult.error);
+        setSubNotice(subResult.error);
         return;
       }
 
       const saveResult = await registerDeviceAction(subResult.subscription);
       if (!saveResult.ok) {
-        setSubError(saveResult.error);
+        setSubNotice(saveResult.error);
         return;
       }
 
@@ -177,10 +176,8 @@ export function NotificationPreferencesPanel({
       );
     } catch (err) {
       console.error("Push subscribe error:", err);
-      setSubError(
-        err instanceof Error
-          ? err.message
-          : "Unexpected error while turning on push notifications.",
+      setSubNotice(
+        "Please ensure notifications are allowed in your browser settings.",
       );
     } finally {
       setSubBusy(false);
@@ -189,7 +186,7 @@ export function NotificationPreferencesPanel({
 
   const handleDisableDevice = async () => {
     if (subBusy) return;
-    setSubError(null);
+    setSubNotice(null);
     setSubSuccess(null);
     setSubBusy(true);
     try {
@@ -197,7 +194,7 @@ export function NotificationPreferencesPanel({
       if (endpoint) {
         const res = await disableDeviceSubscriptionAction(endpoint);
         if (!res.ok) {
-          setSubError(res.error);
+          setSubNotice(res.error);
           return;
         }
       }
@@ -212,12 +209,12 @@ export function NotificationPreferencesPanel({
   const handleRemoveDevice = async (device: ConnectedDeviceSummary) => {
     if (removingDeviceId) return;
     setRemovingDeviceId(device.id);
-    setSubError(null);
+    setSubNotice(null);
     setSubSuccess(null);
     try {
       const res = await removeDeviceSubscriptionAction(device.id);
       if (!res.ok) {
-        setSubError(res.error);
+        setSubNotice(res.error);
         return;
       }
       if (device.endpoint === currentEndpoint) {
@@ -228,6 +225,47 @@ export function NotificationPreferencesPanel({
       setSubSuccess(`Removed "${device.device_label}".`);
     } finally {
       setRemovingDeviceId(null);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setTestBusy(true);
+    setSubNotice(null);
+    setSubSuccess(null);
+    try {
+      const res = await fetch("/api/push/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: "Aura test reminder",
+          body: "Your background reminders are active across all connected browsers.",
+          url: "/dashboard",
+          tag: "trckr-test",
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        sent?: number;
+        expired?: number;
+      };
+      if (!res.ok) {
+        setSubNotice(json.error ?? "Could not send test notification yet.");
+      } else {
+        const expiredNote =
+          json.expired && json.expired > 0
+            ? ` (${json.expired} expired removed)`
+            : "";
+        setSubSuccess(
+          `Test notification sent to ${json.sent ?? 1} ${json.sent === 1 ? "device" : "devices"}${expiredNote}.`,
+        );
+        if (json.expired && json.expired > 0) {
+          await refreshDevices();
+        }
+      }
+    } catch {
+      setSubNotice("Please check your connection and try again.");
+    } finally {
+      setTestBusy(false);
     }
   };
 
@@ -242,7 +280,7 @@ export function NotificationPreferencesPanel({
       onMotivationTimesChange([
         motivationTimes[0] ?? "09:00",
         motivationTimes[1] === "20:00" ? "14:30" : (motivationTimes[1] ?? "14:30"),
-        motivationTimes[2] ?? (motivationTimes[1] === "20:00" ? "20:00" : "20:00"),
+        motivationTimes[2] ?? "20:00",
       ]);
     }
   };
@@ -253,227 +291,211 @@ export function NotificationPreferencesPanel({
     onMotivationTimesChange(next);
   };
 
-  const statusTone =
-    isSubscribed && effectivePermission === "granted"
-      ? "success"
-      : effectivePermission === "denied"
-        ? "error"
-        : "neutral";
-
-  const statusLabel = !baseCapability.supported
-    ? "Web Push unavailable on this browser or device"
-    : effectivePermission === "denied"
-      ? "Notifications blocked in browser settings"
-      : isSubscribed && effectivePermission === "granted"
-        ? `Push alerts active · ${devices.length} ${devices.length === 1 ? "device" : "devices"} connected`
-        : effectivePermission === "granted"
-          ? "Permission allowed — device not subscribed yet"
-          : "Permission not requested yet";
-
   return (
-    <div className="flex flex-col gap-4">
-      {/* Device Registration & Test Push Card */}
-      <div className="flex flex-col gap-3 rounded-[var(--radius-input)] border border-divider bg-surface-raised px-4 py-3.5 dark:border-white/12 dark:bg-white/[0.04]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <StatusIndicator tone={statusTone} label={statusLabel} />
-            {effectivePermission === "denied" ? (
-              <p className="text-xs text-muted">
-                To re-enable alerts, allow notifications for this site in your
-                browser or device settings.
+    <div className="flex flex-col gap-5">
+      {/* Top Status Banner (quiet-luxury Light-mode) */}
+      <div
+        className={cn(
+          "flex flex-col gap-4 rounded-2xl border p-5 transition-colors",
+          connected
+            ? "border-[#CFE2D5] bg-gradient-to-br from-[#F2F8F4] via-[#F7FBF8] to-white"
+            : "border-[var(--divider)]/80 bg-[var(--paper)]/75",
+        )}
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
+                connected
+                  ? "bg-[var(--accent-primary)] text-white shadow-xs"
+                  : "bg-[var(--divider)]/60 text-muted",
+              )}
+            >
+              ✦
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-ink">
+                {connected
+                  ? "Push notifications are active and connected"
+                  : effectivePermission === "denied"
+                    ? "Notifications are blocked in your browser"
+                    : !baseCapability.supported
+                      ? "Push notifications unavailable on this browser"
+                      : effectivePermission === "granted"
+                        ? "Ready to connect this device"
+                        : "Turn on gentle background reminders"}
               </p>
-            ) : !baseCapability.supported ? (
-              <p className="text-xs text-muted">
-                On iPhone or iPad (iOS 16.4+), add TRCKR to your Home Screen first
-                to use Web Push.
+              <p className="mt-0.5 text-xs text-muted">
+                {connected
+                  ? "Receiving morning briefings, habit reminders, and reflection alerts."
+                  : effectivePermission === "denied"
+                    ? "Allow notifications for this site in your browser settings to re-enable alerts."
+                    : !baseCapability.supported
+                      ? "On iPhone or iPad (iOS 16.4+), add Aura to your Home Screen first."
+                      : !vapidPublicKey
+                        ? "Set NEXT_PUBLIC_VAPID_PUBLIC_KEY on the server to enable device registration."
+                        : "Get morning briefings, habit nudges, and evening reflections even when the tab is closed."}
               </p>
-            ) : !vapidPublicKey ? (
-              <p className="text-xs text-muted">
-                Set <code>NEXT_PUBLIC_VAPID_PUBLIC_KEY</code> in your environment to
-                activate device push registration.
-              </p>
-            ) : null}
+            </div>
           </div>
 
-          {baseCapability.supported && effectivePermission !== "denied" ? (
-            isSubscribed ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={subBusy}
-                disabled={disabled || subBusy}
-                onClick={() => void handleDisableDevice()}
-              >
-                Turn off on this device
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                loading={subBusy}
-                disabled={disabled || subBusy || !vapidPublicKey}
-                onClick={() => void handleEnableDevice()}
-              >
-                Turn on reminders
-              </Button>
-            )
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+            {baseCapability.supported && effectivePermission !== "denied" ? (
+              connected ? (
+                <button
+                  type="button"
+                  disabled={disabled || subBusy}
+                  onClick={() => void handleDisableDevice()}
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
+                >
+                  {subBusy ? "Updating…" : "Disable reminders"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={disabled || subBusy || !vapidPublicKey}
+                  onClick={() => void handleEnableDevice()}
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-50 cursor-pointer"
+                >
+                  {subBusy ? "Connecting…" : "Turn on reminders"}
+                </button>
+              )
+            ) : null}
+
+            <button
+              type="button"
+              disabled={disabled || testBusy}
+              onClick={() => void handleSendTestPush()}
+              className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
+            >
+              {testBusy ? "Sending…" : "Test push"}
+            </button>
+          </div>
         </div>
 
-        {/* Connected Devices List */}
-        {devices.length > 0 ? (
-          <div className="flex flex-col gap-1.5 border-t border-divider/60 pt-2.5 dark:border-white/10">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Connected devices ({devices.length})
-            </span>
-            <ul className="divide-y divide-divider/50 dark:divide-white/10">
-              {devices.map((device) => {
-                const isThisDevice = Boolean(currentEndpoint && device.endpoint === currentEndpoint);
-                return (
-                  <li
-                    key={device.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-xs"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
-                      <span className="truncate font-medium text-ink">
-                        {device.device_label}
-                      </span>
-                      {isThisDevice ? (
-                        <span className="rounded-full bg-sage-soft px-2 py-0.5 text-[10px] font-semibold text-sage-deep dark:bg-white/12 dark:text-[#9BD5B8]">
-                          This device
-                        </span>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={Boolean(removingDeviceId)}
-                      onClick={() => void handleRemoveDevice(device)}
-                      className="rounded-full px-2.5 py-1 text-[11px] font-medium text-muted transition hover:bg-divider/40 hover:text-danger dark:hover:bg-white/10 cursor-pointer disabled:opacity-50"
-                    >
-                      {removingDeviceId === device.id ? "Removing…" : "Remove"}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+        {/* Calm notice instead of harsh red AbortError */}
+        {subNotice ? (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-[#E6D6B8] bg-[#FCF7EC] px-3.5 py-2.5 text-xs font-medium text-[#6C5425]"
+          >
+            <span aria-hidden="true">i</span>
+            <span>{subNotice}</span>
           </div>
         ) : null}
 
-        {subError ? (
-          <p role="alert" className="text-xs font-medium text-danger">
-            {subError}
-          </p>
-        ) : null}
         {subSuccess ? (
-          <p role="status" className="text-xs font-medium text-success">
+          <p role="status" className="text-xs font-medium text-[var(--accent-primary)]">
             {subSuccess}
           </p>
         ) : null}
-
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-divider/60 pt-3 dark:border-white/10">
-          <p className="text-[11px] text-muted">
-            Works across Chrome, Edge, Firefox, and Safari/iOS Home Screen PWA.
-          </p>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            loading={testBusy}
-            disabled={disabled || testBusy}
-            onClick={async () => {
-              setTestBusy(true);
-              setSubError(null);
-              setSubSuccess(null);
-              try {
-                const res = await fetch("/api/push/send", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    title: "TRCKR test reminder",
-                    body: "Your background reminders are active across all connected browsers.",
-                    url: "/dashboard",
-                    tag: "trckr-test",
-                  }),
-                });
-                const json = (await res.json()) as {
-                  error?: string;
-                  sent?: number;
-                  expired?: number;
-                };
-                if (!res.ok) {
-                  setSubError(json.error ?? "Could not send test notification.");
-                } else {
-                  const expiredNote =
-                    json.expired && json.expired > 0
-                      ? ` (${json.expired} expired removed)`
-                      : "";
-                  setSubSuccess(
-                    `Test notification sent to ${json.sent ?? 1} ${json.sent === 1 ? "device" : "devices"}${expiredNote}.`,
-                  );
-                  if (json.expired && json.expired > 0) {
-                    await refreshDevices();
-                  }
-                }
-              } catch {
-                setSubError("No connection right now. Please try again.");
-              } finally {
-                setTestBusy(false);
-              }
-            }}
-          >
-            Send test notification
-          </Button>
-        </div>
       </div>
 
-      {/* Category Toggles */}
-      <Toggle
-        id="settings-push-enabled"
-        label="Push notifications preference"
-        description="Save whether push delivery is enabled for your account."
-        checked={pushEnabled}
-        onChange={onPushChange}
-        disabled={disabled}
-      />
+      {/* Connected Devices Card */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--divider)]/75 bg-white/85 p-5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Connected devices</h3>
+            <p className="text-[11px] text-muted">
+              Works across Chrome, Edge, Firefox, and Safari/iOS Home Screen PWA.
+            </p>
+          </div>
+          <span className="rounded-full bg-[var(--paper)] px-2.5 py-0.5 text-[11px] font-semibold text-ink tabular-nums">
+            {devices.length}
+          </span>
+        </div>
 
-      <Toggle
-        id="settings-habit-reminders"
-        label="Habit reminders"
-        description="Allow scheduled reminders for active habits."
-        checked={habitReminders}
-        onChange={onHabitRemindersChange}
-        disabled={disabled}
-      />
+        {devices.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-[var(--divider)]/80 bg-[var(--paper)]/55 px-3.5 py-4 text-center text-xs text-muted">
+            No devices subscribed yet. Tap &ldquo;Turn on reminders&rdquo; above to connect this browser.
+          </p>
+        ) : (
+          <ul className="divide-y divide-[var(--divider)]/55">
+            {devices.map((device) => {
+              const isThisDevice = Boolean(currentEndpoint && device.endpoint === currentEndpoint);
+              return (
+                <li
+                  key={device.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
+                    <span className="truncate font-medium text-ink">
+                      {device.device_label}
+                    </span>
+                    {isThisDevice ? (
+                      <span className="rounded-full bg-[var(--accent-primary)]/10 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                        This device
+                      </span>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(removingDeviceId)}
+                    onClick={() => void handleRemoveDevice(device)}
+                    className="rounded-full px-2.5 py-1 text-[11px] font-medium text-muted transition hover:bg-[var(--paper)] hover:text-danger cursor-pointer disabled:opacity-50"
+                  >
+                    {removingDeviceId === device.id ? "Removing…" : "Remove"}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
 
-      <Toggle
-        id="settings-task-reminders"
-        label="Task reminders"
-        description="Allow scheduled reminders for due tasks."
-        checked={taskReminders}
-        onChange={onTaskRemindersChange}
-        disabled={disabled}
-      />
+      {/* Category Toggles Card */}
+      <div className="flex flex-col gap-4 rounded-2xl border border-[var(--divider)]/75 bg-white/85 p-5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
+        <Toggle
+          id="settings-push-enabled"
+          label="Push notifications preference"
+          description="Save whether push delivery is enabled for your account."
+          checked={pushEnabled}
+          onChange={onPushChange}
+          disabled={disabled}
+        />
 
-      <Toggle
-        id="settings-tracking-reminders"
-        label="Tracking & Finance check-ins"
-        description="Evening nudge to log daily expenses, water garden, or update progress."
-        checked={trackingReminders}
-        onChange={onTrackingRemindersChange}
-        disabled={disabled}
-      />
+        <Toggle
+          id="settings-habit-reminders"
+          label="Habit reminders"
+          description="Allow scheduled reminders for active habits."
+          checked={habitReminders}
+          onChange={onHabitRemindersChange}
+          disabled={disabled}
+        />
 
-      <Toggle
-        id="settings-stopped-task-alerts"
-        label="Stopped / overdue task alerts"
-        description="Push alert when an active task is missed or left incomplete past its due date."
-        checked={stoppedTaskAlerts}
-        onChange={onStoppedTaskAlertsChange}
-        disabled={disabled}
-      />
+        <Toggle
+          id="settings-task-reminders"
+          label="Task reminders"
+          description="Allow scheduled reminders for due tasks."
+          checked={taskReminders}
+          onChange={onTaskRemindersChange}
+          disabled={disabled}
+        />
 
-      {/* Daily Motivation (2–3x/day) + Editable Times */}
-      <div className="flex flex-col gap-3 rounded-[var(--radius-input)] border border-divider/70 bg-paper/50 p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
+        <Toggle
+          id="settings-tracking-reminders"
+          label="Tracking & Finance check-ins"
+          description="Evening nudge to log daily expenses, water garden, or update progress."
+          checked={trackingReminders}
+          onChange={onTrackingRemindersChange}
+          disabled={disabled}
+        />
+
+        <Toggle
+          id="settings-stopped-task-alerts"
+          label="Stopped / overdue task alerts"
+          description="Push alert when an active task is missed or left incomplete past its due date."
+          checked={stoppedTaskAlerts}
+          onChange={onStoppedTaskAlertsChange}
+          disabled={disabled}
+        />
+      </div>
+
+      {/* Daily Motivation Card */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--divider)]/75 bg-white/85 p-5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
         <Toggle
           id="settings-motivation-enabled"
           label="Daily motivation (2–3×/day)"
@@ -484,13 +506,13 @@ export function NotificationPreferencesPanel({
         />
 
         {motivationEnabled ? (
-          <div className="flex flex-col gap-3 border-t border-divider/50 pt-3 dark:border-white/10">
+          <div className="flex flex-col gap-3 border-t border-[var(--divider)]/55 pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-muted">Frequency</span>
               <div
                 role="group"
                 aria-label="Daily motivation frequency"
-                className="inline-flex rounded-full bg-divider/40 p-0.5 dark:bg-white/[0.06]"
+                className="inline-flex rounded-full bg-[var(--paper)] p-0.5 border border-[var(--divider)]/70"
               >
                 {([2, 3] as const).map((freq) => (
                   <button
@@ -499,10 +521,10 @@ export function NotificationPreferencesPanel({
                     aria-pressed={motivationFrequency === freq}
                     onClick={() => handleFrequencyChange(freq)}
                     className={cn(
-                      "rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer",
+                      "rounded-full px-3.5 py-1 text-xs font-semibold transition cursor-pointer",
                       motivationFrequency === freq
-                        ? "bg-surface text-ink shadow-xs dark:bg-white/18 dark:text-white"
-                        : "text-muted hover:text-ink dark:text-white/65",
+                        ? "bg-[var(--accent-primary)] text-white shadow-xs"
+                        : "text-muted hover:text-ink",
                     )}
                   >
                     {freq}/day
@@ -541,34 +563,37 @@ export function NotificationPreferencesPanel({
         ) : null}
       </div>
 
-      <Toggle
-        id="settings-detailed-preview"
-        label="Show detailed reminder previews"
-        description="When off, lock screen reminders stay private and show generic text."
-        checked={detailedPreview}
-        onChange={onDetailedPreviewChange}
-        disabled={disabled}
-      />
+      {/* Privacy & Quiet Hours Card */}
+      <div className="flex flex-col gap-4 rounded-2xl border border-[var(--divider)]/75 bg-white/85 p-5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
+        <Toggle
+          id="settings-detailed-preview"
+          label="Show detailed reminder previews"
+          description="When off, lock screen reminders stay private and show generic text."
+          checked={detailedPreview}
+          onChange={onDetailedPreviewChange}
+          disabled={disabled}
+        />
 
-      <div className="grid gap-4 tablet:grid-cols-2">
-        <Input
-          id="settings-quiet-start"
-          type="time"
-          label="Quiet hours start"
-          value={quietStart}
-          onChange={(e) => onQuietStartChange(e.target.value)}
-          error={quietStartError}
-          disabled={disabled}
-        />
-        <Input
-          id="settings-quiet-end"
-          type="time"
-          label="Quiet hours end"
-          value={quietEnd}
-          onChange={(e) => onQuietEndChange(e.target.value)}
-          error={quietEndError}
-          disabled={disabled}
-        />
+        <div className="grid gap-4 border-t border-[var(--divider)]/55 pt-4 tablet:grid-cols-2">
+          <Input
+            id="settings-quiet-start"
+            type="time"
+            label="Quiet hours start"
+            value={quietStart}
+            onChange={(e) => onQuietStartChange(e.target.value)}
+            error={quietStartError}
+            disabled={disabled}
+          />
+          <Input
+            id="settings-quiet-end"
+            type="time"
+            label="Quiet hours end"
+            value={quietEnd}
+            onChange={(e) => onQuietEndChange(e.target.value)}
+            error={quietEndError}
+            disabled={disabled}
+          />
+        </div>
       </div>
     </div>
   );

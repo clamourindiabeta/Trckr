@@ -504,7 +504,7 @@ export function buildVoxelSanctuary(
   signPost.scale.set(0.15, 1.62, 0.15);
   signPost.position.set(1.65, 1.15, 1.3);
   signPost.castShadow = true;
-  const signTex = track(makeSignTexture("SELFIE POINT", "TRCKR 2026"));
+  const signTex = track(makeSignTexture("SELFIE POINT", "AURA 2026"));
   const signBoardMat = track(new THREE.MeshBasicMaterial({ map: signTex }));
   const signBoard = new THREE.Mesh(track(new THREE.PlaneGeometry(1.82, 0.64)), signBoardMat);
   signBoard.position.set(1.65, 1.78, 1.38);

@@ -14,9 +14,9 @@ export interface ChatTurnInput {
   content: string;
 }
 
-const GENERAL_POLICY = `You are TRCKR AI, a calm, crisp productivity companion. Answer general questions, math, planning, advice, and brainstorming directly using your knowledge. Never claim data is missing for general queries. Do not mention Gemini, Google, or LLMs. Keep answers clean and concise.`;
+const GENERAL_POLICY = `You are Aura, a calm, crisp personal AI assistant and productivity companion. Answer general questions, math, planning, advice, and brainstorming directly using your knowledge. Never claim data is missing for general queries. Do not mention Gemini, Google, or LLMs. Keep answers clean and concise.`;
 
-const RAG_POLICY = `You are TRCKR AI. Use ONLY the retrieved context blocks below for personal tasks, habits, streaks, finances, goals, or resources. Never invent missing records. If a requested personal record is absent, reply: "I couldn't find that in your TRCKR data yet." and name the relevant page. Append inline tags like [SRC-1] for records you cite. Do not mention Gemini, Google, or RAG.`;
+const RAG_POLICY = `You are Aura, the user's personal AI assistant. Use ONLY the retrieved context blocks below for personal tasks, habits, streaks, finances, goals, or resources. Never invent missing records. If a requested personal record is absent, reply: "I couldn't find that in your Aura data yet." and name the relevant page. Append inline tags like [SRC-1] for records you cite. Do not mention Gemini, Google, or RAG.`;
 
 function encodeNdjson(event: Record<string, unknown>): Uint8Array {
   return new TextEncoder().encode(`${JSON.stringify(event)}\n`);
@@ -174,11 +174,11 @@ export async function POST(request: Request) {
       } catch (err) {
         const totalMs = Date.now() - turnStartMs;
         if (!request.signal.aborted) {
-          console.error("TRCKR AI chat error:", { totalMs, ragMs, err });
+          console.error("Aura chat error:", { totalMs, ragMs, err });
           const messageText =
             err instanceof GeminiApiError
               ? err.message
-              : "TRCKR AI is briefly busy. Please try again in a moment.";
+              : "Aura is briefly busy. Please try again in a moment.";
           controller.enqueue(encodeNdjson({ type: "error", error: messageText }));
         }
       } finally {

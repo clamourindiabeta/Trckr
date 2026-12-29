@@ -273,7 +273,7 @@ export function OnboardingWizard({ initialProfile }: OnboardingWizardProps) {
             {/* Step eyebrow */}
             <div className="mb-5 flex items-center justify-between gap-3">
               <span className="font-heading text-base font-medium tracking-tight text-ink">
-                trckr
+                Aura
               </span>
               <span className="tabular-nums text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
                 Step {step} of {TOTAL_STEPS}
@@ -791,7 +791,7 @@ export function OnboardingWizard({ initialProfile }: OnboardingWizardProps) {
                     transition={{ type: "spring", stiffness: 260, damping: 24 }}
                     className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-6 text-sm font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition hover:opacity-93 cursor-pointer disabled:opacity-60"
                   >
-                    {saving ? "Entering…" : "Enter trckr →"}
+                    {saving ? "Entering…" : "Enter Aura →"}
                   </motion.button>
                 )}
               </div>

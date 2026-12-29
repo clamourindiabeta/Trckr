@@ -222,7 +222,7 @@ export function AvatarUploader({
 
       <div className="flex min-w-0 flex-col gap-1">
         <p className="truncate font-heading text-lg font-medium leading-tight text-ink">
-          {displayName || "TRCKR Member"}
+          {displayName || "Aura Member"}
         </p>
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <button

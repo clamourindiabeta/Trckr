@@ -60,11 +60,11 @@ export async function registerPlatformBiometric(
     const credential = await navigator.credentials.create({
       publicKey: {
         challenge: challengeBuffer,
-        rp: { name: "TRCKR" },
+        rp: { name: "Aura" },
         user: {
           id: userIdBuffer,
           name: `folder-${folderName.slice(0, 24)}`,
-          displayName: `TRCKR · ${folderName.slice(0, 24)}`,
+          displayName: `Aura · ${folderName.slice(0, 24)}`,
         },
         pubKeyCredParams: [
           { alg: -7, type: "public-key" },

@@ -36,7 +36,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
         <div className="no-scrollbar flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
           <Link
             href="/dashboard"
-            aria-label={`TRCKR ${yearLabel}`}
+            aria-label={`Aura ${yearLabel}`}
             className={cn(
               "mb-3 flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[14px] font-heading text-sm font-semibold shadow-sm",
               isYearGarden
@@ -134,7 +134,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
                 isYearGarden ? "text-white/65" : "text-ink/65",
               )}
             >
-              {wordOfYear?.trim() ? wordOfYear.trim() : "TRCKR"}
+              {wordOfYear?.trim() ? wordOfYear.trim() : "Aura"}
             </span>
           </Link>
 

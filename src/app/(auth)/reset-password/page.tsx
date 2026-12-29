@@ -44,7 +44,7 @@ export default async function ResetPasswordPage() {
   return (
     <AuthShell
       title="Choose a new password"
-      subtitle="Enter a new password for your TRCKR account."
+      subtitle="Enter a new password for your Aura account."
     >
       <ResetPasswordForm />
     </AuthShell>

@@ -1,4 +1,4 @@
-// Central server-only Gemini helper for all TRCKR smart/AI features.
+// Central server-only Gemini helper for all Aura smart/AI features.
 // Never import this module from Client Components or prefix GEMINI_API_KEY with NEXT_PUBLIC_.
 
 export const DEFAULT_GEMINI_MODELS = [
@@ -13,7 +13,7 @@ export const FAST_CHAT_MODELS = [
 ] as const;
 
 export const BUSY_GEMINI_MESSAGE =
-  "TRCKR AI is briefly busy. Please try again in a moment.";
+  "Aura is briefly busy. Please try again in a moment.";
 
 const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504, 513]);
 const RETRY_DELAYS_MS = [300, 800] as const;
@@ -59,10 +59,10 @@ function createLinkedAbortController(
 }
 
 export const INVALID_GEMINI_KEY_MESSAGE =
-  "TRCKR AI is not configured properly. Please check your server key.";
+  "Aura is not configured properly. Please check your server key.";
 
 export const MISSING_GEMINI_KEY_MESSAGE =
-  "TRCKR AI is not configured on the server yet.";
+  "Aura is not configured on the server yet.";
 
 export class GeminiApiError extends Error {
   status: number;
@@ -111,7 +111,7 @@ export function parseJsonFromModelText<T>(raw: string): T {
     .trim();
 
   if (!cleaned) {
-    throw new GeminiApiError("TRCKR AI returned an empty response.", 502);
+    throw new GeminiApiError("Aura returned an empty response.", 502);
   }
 
   try {
@@ -140,7 +140,7 @@ export function parseJsonFromModelText<T>(raw: string): T {
     }
 
     throw new GeminiApiError(
-      "Could not parse structured data from TRCKR AI.",
+      "Could not parse structured data from Aura.",
       502,
     );
   }
@@ -169,12 +169,12 @@ function buildFriendlyGeminiError(status: number, _detail: string): GeminiApiErr
   }
   if (status === 404) {
     return new GeminiApiError(
-      "TRCKR AI model is currently unavailable. Please try again shortly.",
+      "Aura model is currently unavailable. Please try again shortly.",
       502,
     );
   }
   return new GeminiApiError(
-    "TRCKR AI could not complete that request. Please try again.",
+    "Aura could not complete that request. Please try again.",
     status >= 400 && status < 500 ? status : 502,
   );
 }
@@ -218,7 +218,7 @@ async function callGeminiParts(
         });
       } catch (networkErr) {
         console.error(
-          "TRCKR AI upstream error:",
+          "Aura upstream error:",
           model,
           "network",
           networkErr instanceof Error ? networkErr.message : String(networkErr),
@@ -242,7 +242,7 @@ async function callGeminiParts(
         lastDetail = detail;
 
         console.error(
-          "TRCKR AI upstream error:",
+          "Aura upstream error:",
           model,
           res.status,
           res.statusText,
@@ -266,7 +266,7 @@ async function callGeminiParts(
           i < models.length - 1
         ) {
           console.warn(
-            `TRCKR AI: falling back from "${model}" (${res.status}) to "${models[i + 1]}".`,
+            `Aura: falling back from "${model}" (${res.status}) to "${models[i + 1]}".`,
           );
           break;
         }
@@ -288,12 +288,12 @@ async function callGeminiParts(
 
       if (json.promptFeedback?.blockReason) {
         console.error(
-          "TRCKR AI upstream blocked:",
+          "Aura upstream blocked:",
           model,
           json.promptFeedback.blockReason,
         );
         throw new GeminiApiError(
-          "TRCKR AI blocked this request for safety reasons.",
+          "Aura blocked this request for safety reasons.",
           422,
         );
       }
@@ -305,8 +305,8 @@ async function callGeminiParts(
 
       if (!text) {
         const reason = json.candidates?.[0]?.finishReason ?? "empty response";
-        console.error("TRCKR AI upstream empty:", model, reason);
-        throw new GeminiApiError("TRCKR AI returned an empty response.", 502);
+        console.error("Aura upstream empty:", model, reason);
+        throw new GeminiApiError("Aura returned an empty response.", 502);
       }
 
       return { text, model };
@@ -316,7 +316,7 @@ async function callGeminiParts(
   throw buildFriendlyGeminiError(lastStatus, lastDetail);
 }
 
-/** Generates concise plain text using the configured TRCKR AI model. */
+/** Generates concise plain text using the configured Aura model. */
 export async function generateText(
   prompt: string,
   opts: GeminiRequestOptions = {},
@@ -377,7 +377,7 @@ export async function streamText(
           throw networkErr;
         }
         console.error(
-          "TRCKR AI upstream stream error:",
+          "Aura upstream stream error:",
           model,
           linked.didTimeout() ? `timeout(${timeoutMs}ms)` : "network",
           networkErr instanceof Error ? networkErr.message : String(networkErr),
@@ -399,7 +399,7 @@ export async function streamText(
         lastDetail = detail;
 
         console.error(
-          "TRCKR AI upstream error:",
+          "Aura upstream error:",
           model,
           res.status,
           res.statusText,
@@ -432,7 +432,7 @@ export async function streamText(
           i < models.length - 1
         ) {
           console.warn(
-            `TRCKR AI stream: falling back from "${model}" (${res.status}) to "${models[i + 1]}".`,
+            `Aura stream: falling back from "${model}" (${res.status}) to "${models[i + 1]}".`,
           );
           break;
         }
@@ -446,7 +446,7 @@ export async function streamText(
 
       if (!res.body) {
         linked.cleanup();
-        throw new GeminiApiError("TRCKR AI returned an empty stream.", 502);
+        throw new GeminiApiError("Aura returned an empty stream.", 502);
       }
 
       const reader = res.body.getReader();

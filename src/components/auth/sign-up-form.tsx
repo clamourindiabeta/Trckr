@@ -77,7 +77,7 @@ export function SignUpForm() {
         <p className="text-sm text-muted">
           We sent a confirmation link to{" "}
           <span className="font-medium text-ink">{email.trim()}</span>. Open it
-          to verify your account and start setting up TRCKR.
+          to verify your account and start setting up Aura.
         </p>
       </div>
     );

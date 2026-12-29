@@ -1,4 +1,4 @@
-/* TRCKR Web Push Service Worker — Multi-browser (Chrome, Edge, Firefox, Safari/iOS PWA) */
+/* Aura Web Push Service Worker — Multi-browser (Chrome, Edge, Firefox, Safari/iOS PWA) */
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

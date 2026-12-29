@@ -101,7 +101,7 @@ export function mapAuthQueryMessage(
     case "email_confirmed":
       return {
         tone: "success",
-        text: "Email confirmed. Welcome to TRCKR.",
+        text: "Email confirmed. Welcome to Aura.",
       };
     default:
       return null;

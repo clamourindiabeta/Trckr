@@ -47,7 +47,7 @@ export async function POST(request: Request) {
   const title =
     typeof body.title === "string" && body.title.trim()
       ? body.title.trim().slice(0, 80)
-      : "TRCKR reminder";
+      : "Aura reminder";
   const message =
     typeof body.body === "string" && body.body.trim()
       ? body.body.trim().slice(0, 180)
