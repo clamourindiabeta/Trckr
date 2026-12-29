@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { Dialog } from "@/components/ui/dialog";
 import { ToastViewport } from "@/components/ui/toast";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -77,6 +78,13 @@ export function VisionClient({ data }: VisionClientProps) {
   const [noteModalKey, setNoteModalKey] = useState(0);
   const [goalModalOpen, setGoalModalOpen] = useState(false);
 
+  // Long-press / context-menu action sheet state
+  const [actionSheetItem, setActionSheetItem] = useState<VisionBoardDisplayItem | null>(
+    null,
+  );
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [hiddenDeletedIds, setHiddenDeletedIds] = useState<Set<string>>(() => new Set());
+
   const dragRef = useRef<{
     id: string;
     startX: number;
@@ -88,6 +96,38 @@ export function VisionClient({ data }: VisionClientProps) {
     rotation: number;
     moved: boolean;
   } | null>(null);
+
+  const longPressRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    id: string;
+    startX: number;
+    startY: number;
+    fired: boolean;
+  }>({ timer: null, id: "", startX: 0, startY: 0, fired: false });
+
+  const clearLongPress = () => {
+    if (longPressRef.current.timer !== null) {
+      clearTimeout(longPressRef.current.timer);
+      longPressRef.current.timer = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (longPressRef.current.timer !== null) {
+        clearTimeout(longPressRef.current.timer);
+        longPressRef.current.timer = null;
+      }
+    };
+  }, []);
+
+  const visibleItems = useMemo(
+    () =>
+      hiddenDeletedIds.size === 0
+        ? data.items
+        : data.items.filter((entry) => !hiddenDeletedIds.has(entry.item.id)),
+    [data.items, hiddenDeletedIds],
+  );
 
   // Measure canvas size for responsive auto-arrange & drag clamping
   useEffect(() => {
@@ -221,6 +261,69 @@ export function VisionClient({ data }: VisionClientProps) {
     }
   };
 
+  const openClipActionSheet = (entry: VisionBoardDisplayItem) => {
+    setConfirmingDelete(false);
+    setActionSheetItem(entry);
+  };
+
+  const handleClipPointerDown = (
+    event: PointerEvent<HTMLElement>,
+    entry: VisionBoardDisplayItem,
+  ) => {
+    if ((event.target as HTMLElement).closest("button, a, select, input")) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+
+    clearLongPress();
+    longPressRef.current = {
+      timer: setTimeout(() => {
+        longPressRef.current.timer = null;
+        longPressRef.current.fired = true;
+        // Cancel any active canvas drag so releasing doesn't trigger a layout save.
+        dragRef.current = null;
+        setActiveDragId(null);
+        if (typeof navigator !== "undefined") {
+          navigator.vibrate?.(30);
+        }
+        openClipActionSheet(entry);
+      }, 500),
+      id: entry.item.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      fired: false,
+    };
+
+    startDrag(event, entry);
+  };
+
+  const handleClipPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const lp = longPressRef.current;
+    if (lp.timer !== null) {
+      const dist = Math.hypot(event.clientX - lp.startX, event.clientY - lp.startY);
+      if (dist > 8) {
+        clearLongPress();
+      }
+    }
+    moveDrag(event);
+  };
+
+  const handleClipPointerEnd = (
+    event: PointerEvent<HTMLElement>,
+    entry: VisionBoardDisplayItem,
+  ) => {
+    const fired = longPressRef.current.fired;
+    clearLongPress();
+    longPressRef.current.fired = false;
+    if (fired) {
+      dragRef.current = null;
+      setActiveDragId(null);
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+    void endDrag(event, entry);
+  };
+
   const startDrag = (event: PointerEvent<HTMLElement>, entry: VisionBoardDisplayItem) => {
     if ((event.target as HTMLElement).closest("button, a, select, input")) return;
     if (isCompactStack) return;
@@ -319,8 +422,20 @@ export function VisionClient({ data }: VisionClientProps) {
 
   const handleDelete = async (entry: VisionBoardDisplayItem) => {
     setPhotoModalOpen(false);
+    setActionSheetItem(null);
+    setConfirmingDelete(false);
+    setHiddenDeletedIds((prev) => {
+      const next = new Set(prev);
+      next.add(entry.item.id);
+      return next;
+    });
     const res = await deleteVisionItemAction(entry.item.id);
     if (!res.ok) {
+      setHiddenDeletedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(entry.item.id);
+        return next;
+      });
       show({ message: res.error, tone: "error" });
       return;
     }
@@ -330,6 +445,11 @@ export function VisionClient({ data }: VisionClientProps) {
       actionLabel: "Undo",
       durationMs: 6000,
       onAction: () => {
+        setHiddenDeletedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(entry.item.id);
+          return next;
+        });
         void restoreVisionItemAction(entry.item.id).then((r) => {
           if (r.ok) router.refresh();
         });
@@ -441,11 +561,11 @@ export function VisionClient({ data }: VisionClientProps) {
           </p>
         </div>
 
-        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
-          {/* Primary row on mobile: Smart Layout + Auto-fit & Arrange */}
-          <div className="flex items-center justify-between gap-2 sm:justify-start">
+        <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+          {/* Primary row: Smart Layout + Auto-fit strictly inside mobile width (no scroll, no clipping) */}
+          <div className="grid w-full min-w-0 grid-cols-[1fr_auto] items-center gap-2 overflow-visible sm:flex sm:w-auto sm:justify-start">
             {/* Smart Layout Dropdown */}
-            <div className="relative">
+            <div className="relative min-w-0">
               <button
                 type="button"
                 aria-expanded={layoutMenuOpen}
@@ -453,17 +573,22 @@ export function VisionClient({ data }: VisionClientProps) {
                   setLayoutMenuOpen((v) => !v);
                   setMoodMenuOpen(false);
                 }}
-                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] backdrop-blur-md transition hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+                className="inline-flex min-h-[38px] w-full min-w-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] backdrop-blur-md transition hover:border-sage/50 sm:min-h-[42px] sm:w-auto sm:justify-start sm:px-3.5 cursor-pointer"
               >
-                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-sage-deep">
-                  <path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6L10 2.5Z" />
-                </svg>
-                <span>Smart Layout ({activeLayoutMeta.shortLabel})</span>
-                <span aria-hidden="true" className="text-muted">▾</span>
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-sage-deep">
+                    <path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6L10 2.5Z" />
+                  </svg>
+                  <span className="truncate sm:hidden">Smart Layout</span>
+                  <span className="hidden sm:inline">
+                    Smart Layout ({activeLayoutMeta.shortLabel})
+                  </span>
+                </span>
+                <span aria-hidden="true" className="shrink-0 text-muted">▾</span>
               </button>
 
               {layoutMenuOpen ? (
-                <div className="absolute left-0 z-40 mt-2 w-72 rounded-2xl border border-[var(--glass-border)] bg-surface p-2 shadow-xl sm:left-auto sm:right-0">
+                <div className="absolute left-0 z-40 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--glass-border)] bg-surface p-2 shadow-xl sm:left-auto sm:right-0">
                   {VISION_LAYOUT_MODES.map((m) => (
                     <button
                       key={m.id}
@@ -487,21 +612,19 @@ export function VisionClient({ data }: VisionClientProps) {
 
             <button
               type="button"
-              disabled={arranging || data.items.length === 0}
+              disabled={arranging || visibleItems.length === 0}
               onClick={() => void handleAutoFitArrange()}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-btn-primary-bg px-3.5 text-xs font-semibold text-btn-primary-fg shadow-[var(--shadow-1)] transition hover:bg-btn-primary-hover sm:min-h-[42px] sm:px-4 cursor-pointer disabled:opacity-55"
+              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-btn-primary-bg px-3.5 text-xs font-semibold text-btn-primary-fg shadow-[var(--shadow-1)] transition hover:bg-btn-primary-hover sm:min-h-[42px] sm:px-4 cursor-pointer disabled:opacity-55"
             >
-              {arranging ? "Arranging…" : "Auto-fit & Arrange"}
+              <span className="sm:hidden">{arranging ? "Arranging…" : "Auto-fit"}</span>
+              <span className="hidden sm:inline">
+                {arranging ? "Arranging…" : "Auto-fit & Arrange"}
+              </span>
             </button>
           </div>
 
-          {/* Secondary actions: single scrollable horizontal strip on mobile */}
-          <div
-            className={cn(
-              "flex items-center gap-2 whitespace-nowrap pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0",
-              moodMenuOpen ? "overflow-visible" : "overflow-x-auto scrollbar-none",
-            )}
-          >
+          {/* Secondary actions: clean wrap inside viewport so zero labels clip mid-word */}
+          <div className="flex w-full flex-wrap items-center gap-1.5 overflow-visible sm:w-auto sm:gap-2">
             <button
               type="button"
               onClick={() => {
@@ -509,7 +632,7 @@ export function VisionClient({ data }: VisionClientProps) {
                 setPhotoModalKey((k) => k + 1);
                 setPhotoModalOpen(true);
               }}
-              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+              className="inline-flex min-h-[36px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-2.5 py-1.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
             >
               + Add photo
             </button>
@@ -520,7 +643,7 @@ export function VisionClient({ data }: VisionClientProps) {
                 setNoteModalKey((k) => k + 1);
                 setNoteModalOpen(true);
               }}
-              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+              className="inline-flex min-h-[36px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-2.5 py-1.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
             >
               + Add note
             </button>
@@ -528,7 +651,7 @@ export function VisionClient({ data }: VisionClientProps) {
             <button
               type="button"
               onClick={() => setGoalModalOpen(true)}
-              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+              className="inline-flex min-h-[36px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-2.5 py-1.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
             >
               Link to goal
             </button>
@@ -542,7 +665,7 @@ export function VisionClient({ data }: VisionClientProps) {
                   setMoodMenuOpen((v) => !v);
                   setLayoutMenuOpen(false);
                 }}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-2.5 py-1.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
               >
                 <span
                   className="h-3.5 w-3.5 rounded-full border border-white/60"
@@ -553,7 +676,7 @@ export function VisionClient({ data }: VisionClientProps) {
               </button>
 
               {moodMenuOpen ? (
-                <div className="absolute right-0 z-40 mt-2 w-60 rounded-2xl border border-[var(--glass-border)] bg-surface p-2 shadow-xl">
+                <div className="absolute left-0 z-40 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--glass-border)] bg-surface p-2 shadow-xl sm:left-auto sm:right-0">
                   {VISION_MOOD_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
@@ -586,7 +709,7 @@ export function VisionClient({ data }: VisionClientProps) {
               type="button"
               disabled={exporting}
               onClick={handleExportPng}
-              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer disabled:opacity-55"
+              className="inline-flex min-h-[36px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-2.5 py-1.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer disabled:opacity-55"
             >
               {exporting ? "Exporting…" : "Share / Export"}
             </button>
@@ -693,7 +816,7 @@ export function VisionClient({ data }: VisionClientProps) {
         </div>
 
         {/* Empty state CTA */}
-        {data.items.length === 0 ? (
+        {visibleItems.length === 0 ? (
           <div className="relative z-20 flex h-full min-h-[420px] flex-col items-center justify-center px-4 text-center">
             <div className="mt-44 flex max-w-md flex-col items-center gap-3 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] p-6 shadow-[var(--shadow-2)] backdrop-blur-xl">
               <p className="font-heading text-xl font-medium text-ink">
@@ -733,7 +856,7 @@ export function VisionClient({ data }: VisionClientProps) {
                 : "contents",
             )}
           >
-            {data.items.map((entry) => {
+            {visibleItems.map((entry) => {
               const box = getItemBox(entry);
               const meta = parseVisionMeta(entry.item.alt_text, entry.item.image_path);
               const presetId = isPresetArtPath(entry.item.image_path);
@@ -744,12 +867,19 @@ export function VisionClient({ data }: VisionClientProps) {
               return (
                 <article
                   key={entry.item.id}
-                  onPointerDown={(e) => startDrag(e, entry)}
-                  onPointerMove={moveDrag}
-                  onPointerUp={(e) => void endDrag(e, entry)}
+                  onPointerDown={(e) => handleClipPointerDown(e, entry)}
+                  onPointerMove={handleClipPointerMove}
+                  onPointerUp={(e) => handleClipPointerEnd(e, entry)}
+                  onPointerCancel={(e) => handleClipPointerEnd(e, entry)}
+                  onPointerLeave={() => clearLongPress()}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    clearLongPress();
+                    openClipActionSheet(entry);
+                  }}
                   style={
                     isCompactStack
-                      ? undefined
+                      ? { WebkitTouchCallout: "none" }
                       : {
                           position: "absolute",
                           left: `${box.x}px`,
@@ -757,6 +887,7 @@ export function VisionClient({ data }: VisionClientProps) {
                           width: `${box.width}px`,
                           transform: `rotate(${box.rotation}deg)`,
                           zIndex: isDragging ? 40 : meta.pinned ? 22 : 20,
+                          WebkitTouchCallout: "none",
                         }
                   }
                   className={cn(
@@ -899,7 +1030,7 @@ export function VisionClient({ data }: VisionClientProps) {
 
       <VisionGoalLinkModal
         open={goalModalOpen}
-        items={data.items}
+        items={visibleItems}
         goals={data.goals}
         onClose={() => setGoalModalOpen(false)}
         onUpdated={(message) => {
@@ -907,6 +1038,90 @@ export function VisionClient({ data }: VisionClientProps) {
           router.refresh();
         }}
       />
+
+      {/* Long-press / right-click action sheet for vision clips */}
+      <Dialog
+        open={Boolean(actionSheetItem)}
+        onClose={() => {
+          setActionSheetItem(null);
+          setConfirmingDelete(false);
+        }}
+        variant="sheet"
+        title={
+          actionSheetItem
+            ? actionSheetItem.item.caption ||
+              parseVisionMeta(
+                actionSheetItem.item.alt_text,
+                actionSheetItem.item.image_path,
+              ).title ||
+              "Vision clip"
+            : "Vision clip"
+        }
+        description="Edit this clip or remove it from your vision board."
+      >
+        {actionSheetItem ? (
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const target = actionSheetItem;
+                setActionSheetItem(null);
+                setConfirmingDelete(false);
+                setEditingItem(target);
+                setPhotoModalKey((k) => k + 1);
+                setPhotoModalOpen(true);
+              }}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 text-sm font-semibold text-white shadow-xs transition hover:brightness-110 cursor-pointer"
+            >
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                <path d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5Z" />
+              </svg>
+              <span>Edit</span>
+            </button>
+
+            {confirmingDelete ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  className="flex min-h-[46px] items-center justify-center rounded-full border border-divider bg-surface px-4 text-sm font-semibold text-ink transition hover:bg-divider/30 cursor-pointer"
+                >
+                  Keep clip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDelete(actionSheetItem)}
+                  className="flex min-h-[46px] items-center justify-center rounded-full bg-danger px-4 text-sm font-semibold text-white shadow-xs transition hover:brightness-110 cursor-pointer"
+                >
+                  Confirm delete
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(true)}
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full border border-danger/35 bg-danger-bg px-4 text-sm font-semibold text-danger transition hover:bg-danger/15 cursor-pointer"
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                  <path d="M4.5 6h11M8 6V4.2h4V6M6.5 6l.7 10h5.6l.7-10" />
+                </svg>
+                <span>Delete</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setActionSheetItem(null);
+                setConfirmingDelete(false);
+              }}
+              className="mt-1 flex min-h-[44px] w-full items-center justify-center rounded-full border border-divider/80 bg-[var(--paper)] px-4 text-sm font-medium text-muted transition hover:text-ink cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : null}
+      </Dialog>
 
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
     </div>
