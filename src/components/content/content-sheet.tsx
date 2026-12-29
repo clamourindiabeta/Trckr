@@ -66,6 +66,31 @@ export function ContentSheet({
   const [fieldErrors, setFieldErrors] = useState<ContentFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [summaryBullets, setSummaryBullets] = useState<string[] | null>(null);
+  const [summarizing, setSummarizing] = useState(false);
+
+  const handleSummarize = async () => {
+    if (summarizing || (!title.trim() && !notes.trim())) return;
+    setSummarizing(true);
+    setFormError(null);
+    try {
+      const res = await fetch("/api/ai/summarize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title.trim(), text: notes.trim(), kind: "content" }),
+      });
+      const json = (await res.json()) as { bullets?: string[]; error?: string };
+      if (!res.ok || !json.bullets) {
+        setFormError(json.error || "Could not summarize right now.");
+        return;
+      }
+      setSummaryBullets(json.bullets);
+    } catch {
+      setFormError("Network error while summarizing.");
+    } finally {
+      setSummarizing(false);
+    }
+  };
 
   const handleClose = () => {
     if (submitting) return;
@@ -368,9 +393,19 @@ export function ContentSheet({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="content-notes" className="text-xs font-medium text-muted">
-              Notes (optional)
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="content-notes" className="text-xs font-medium text-muted">
+                Notes (optional)
+              </label>
+              <button
+                type="button"
+                disabled={summarizing || submitting || (!title.trim() && !notes.trim())}
+                onClick={() => void handleSummarize()}
+                className="inline-flex items-center gap-1 rounded-full border border-divider/70 bg-bg px-2.5 py-1 text-[10px] font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-45 cursor-pointer"
+              >
+                {summarizing ? "Summarizing..." : "Summarize"}
+              </button>
+            </div>
             <textarea
               id="content-notes"
               rows={4}
@@ -384,6 +419,18 @@ export function ContentSheet({
                 fieldErrors.notes && ERROR_FIELD_CLASS,
               )}
             />
+            {summaryBullets && summaryBullets.length > 0 ? (
+              <div className="rounded-xl border border-divider/70 bg-bg/70 px-3.5 py-2.5">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                  3-bullet takeaway
+                </p>
+                <ul className="flex flex-col gap-1 pl-4 text-xs text-ink list-disc">
+                  {summaryBullets.map((b, i) => (
+                    <li key={i}>{b}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {fieldErrors.notes ? (
               <p role="alert" className="text-xs font-medium text-danger">
                 {fieldErrors.notes}

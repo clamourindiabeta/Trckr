@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { generateJson, hasGeminiKey } from "@/lib/ai/gemini";
 import {
   generateContentRecommendations,
   getRecommendationTargetDates,
@@ -132,10 +133,10 @@ export async function POST(request: Request) {
     recentTitles,
   };
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
+  const useGemini = hasGeminiKey();
   const openAiKey = process.env.OPENAI_API_KEY?.trim() || "";
 
-  if (!geminiKey && !openAiKey) {
+  if (!useGemini && !openAiKey) {
     return NextResponse.json({
       recommendations: generateContentRecommendations(context, seed),
       provider: "local",
@@ -145,8 +146,6 @@ export async function POST(request: Request) {
   const targets = getRecommendationTargetDates(today);
   const prompt = [
     "Generate exactly 3 short, calm, practical social content ideas tailored to this creator.",
-    "Return ONLY a JSON array of 3 objects with exact keys:",
-    '[{"kind":"hook","kindLabel":"Goal Hook","title":"...","platform":"Instagram","platformLabel":"Instagram Reel","category":"Educational","reasonTag":"..."}]',
     "Allowed kind values: hook, progress, bts.",
     "Allowed platform values: Instagram, TikTok, YouTube, Pinterest.",
     "Allowed category values: Educational, Story, Promo, Lifestyle.",
@@ -161,24 +160,13 @@ export async function POST(request: Request) {
 
   try {
     let rawOutput = "";
-    if (geminiKey) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.75,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
-      if (!res.ok) throw new Error(`Gemini error ${res.status}`);
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      rawOutput = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    if (useGemini) {
+      const geminiRes = await generateJson<unknown[]>(
+        prompt,
+        '[{"kind":"hook","kindLabel":"Goal Hook","title":"...","platform":"Instagram","platformLabel":"Instagram Reel","category":"Educational","reasonTag":"..."}]',
+        { temperature: 0.75 },
+      );
+      rawOutput = geminiRes.raw;
     } else {
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
@@ -256,7 +244,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       recommendations,
-      provider: geminiKey ? "gemini" : "openai",
+      provider: useGemini ? "gemini" : "openai",
     });
   } catch {
     return NextResponse.json({

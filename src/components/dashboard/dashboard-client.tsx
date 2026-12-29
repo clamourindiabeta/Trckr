@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { DailyBriefCard } from "@/components/ai/daily-brief-card";
 import { ActivityHeatmap } from "@/components/progress/contribution-heatmap";
 import { useQuickAdd } from "@/components/quick-add/quick-add-context";
 import { Button } from "@/components/ui/button";
@@ -530,6 +531,9 @@ export function DashboardClient({
             {data.errors.join(" ")}
           </div>
         ) : null}
+
+        {/* Compact AI Daily Brief */}
+        <DailyBriefCard />
 
         {/* ROW 1: Year Garden (6) | Weekly Streak (3) | Daily Vitals (3) */}
         <div className="grid grid-cols-1 gap-5 tablet:grid-cols-2 lg:grid-cols-12">

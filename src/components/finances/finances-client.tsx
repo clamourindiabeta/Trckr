@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
+import { FinanceInsightCard } from "@/components/ai/finance-insight-card";
 import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
 import { Dialog } from "@/components/ui/dialog";
@@ -600,6 +601,9 @@ export function FinancesClient({ data, dateFormat }: FinancesClientProps) {
           {data.errors.join(" ")}
         </div>
       ) : null}
+
+      {/* AI Spending Insight */}
+      <FinanceInsightCard />
 
       {/* ROW 1: Savings Jar (1/3) + This Month Summary & Quick Add (2/3) */}
       <section

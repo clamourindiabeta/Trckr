@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { generateJson, hasGeminiKey } from "@/lib/ai/gemini";
 import { createClient } from "@/lib/data/supabase/server";
 import {
   parseWorkoutLocally,
@@ -86,10 +87,10 @@ export async function POST(request: Request) {
     bodyWeightKg = w > 20 ? w : 68;
   }
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
+  const useGemini = hasGeminiKey();
   const openAiKey = process.env.OPENAI_API_KEY?.trim() || "";
 
-  if (!geminiKey && !openAiKey) {
+  if (!useGemini && !openAiKey) {
     const result = parseWorkoutLocally(text, durationMinutes, bodyWeightKg);
     return NextResponse.json({ ...result, provider: "local" });
   }
@@ -99,31 +100,18 @@ export async function POST(request: Request) {
     `Body weight: ${bodyWeightKg} kg. Default duration if not mentioned in text: ${durationMinutes} min.`,
     "Handle vague/casual splits ('push day', 'pull day', 'leg day', 'bro split', 'arms', 'upper body', 'full body'), shorthand/typos ('bp 3x12', 'lat pulldwn', 'rdl', 'db press', 'incline tm 20m', 'heavy legs', 'light gym'), and mixed cardio+weights.",
     "Use realistic MET * bodyWeightKg * (minutes/60). Infer estimated_minutes if a duration is written in the text.",
-    "Return ONLY valid JSON with these exact keys:",
-    '{"summary":"Push Day (Chest & Triceps)","estimated_minutes":60,"estimated_kcal":295,"confidence":"medium","breakdown":[{"exercise":"Barbell Bench Press / Chest Work","minutes":30,"kcal":150}]}',
     `Workout log: "${text}"`,
   ].join("\n");
 
   try {
     let rawOutput = "";
-    if (geminiKey) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
-      if (!res.ok) throw new Error(`Gemini error ${res.status}`);
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      rawOutput = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    if (useGemini) {
+      const geminiRes = await generateJson<Record<string, unknown>>(
+        prompt,
+        '{"summary":"Push Day (Chest & Triceps)","estimated_minutes":60,"estimated_kcal":295,"confidence":"medium","breakdown":[{"exercise":"Barbell Bench Press / Chest Work","minutes":30,"kcal":150}]}',
+        { temperature: 0.1 },
+      );
+      rawOutput = geminiRes.raw;
     } else {
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
@@ -191,7 +179,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ...parsed,
-      provider: geminiKey ? "gemini" : "openai",
+      provider: useGemini ? "gemini" : "openai",
     });
   } catch {
     return NextResponse.json({

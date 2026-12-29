@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient as createSupabaseAdminClient } from "@supabase/supabase-js";
 import { sendNotification, setVapidDetails } from "web-push";
+import { generateText, hasGeminiKey } from "@/lib/ai/gemini";
 import {
   buildPushPayload,
   getLocalClockInTimeZone,
@@ -220,13 +221,48 @@ export async function POST(request: Request) {
 
       if (matchingTime) {
         const slot = getMotivationSlotForTime(matchingTime);
-        const prompt = pickMotivationMessage(
+        const fallbackPrompt = pickMotivationMessage(
           slot,
           daySeed + (slot === "morning" ? 0 : slot === "afternoon" ? 1 : 2),
         );
+        let pushTitle = fallbackPrompt.title;
+        let pushBody = fallbackPrompt.body;
+
+        if (hasGeminiKey()) {
+          try {
+            const { data: openTodos } = await admin
+              .from("todos")
+              .select("title")
+              .eq("user_id", profile.user_id)
+              .is("deleted_at", null)
+              .in("status", ["not_started", "in_progress"])
+              .limit(3);
+            const pendingSummary = (openTodos ?? [])
+              .map((t) => t.title)
+              .filter(Boolean)
+              .join(", ");
+            const ai = await generateText(
+              `Write one crisp, grounded, non-cheesy ${slot} push notification body (max 110 characters, no quotes, no hashtags, no emojis) for a user tracking daily habits and tasks. Pending tasks: ${pendingSummary || "none listed"}. Keep it calm, specific, and actionable.`,
+              { temperature: 0.7, maxOutputTokens: 60 },
+            );
+            const line = ai.text.replace(/\s+/g, " ").replace(/^["']|["']$/g, "").trim();
+            if (line && line.length <= 160) {
+              pushBody = line;
+              pushTitle =
+                slot === "morning"
+                  ? "Morning focus"
+                  : slot === "afternoon"
+                    ? "Afternoon reset"
+                    : "Evening check-in";
+            }
+          } catch {
+            // Fall back silently to curated static motivation on rate-limit or API error.
+          }
+        }
+
         queue.push({
-          title: prompt.title,
-          body: prompt.body,
+          title: pushTitle,
+          body: pushBody,
           url: slot === "evening" ? "/habits" : "/dashboard",
           tag: `trckr-motivation-${slot}-${localDate}`,
         });

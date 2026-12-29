@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { generateJson, hasGeminiKey } from "@/lib/ai/gemini";
 import { createClient } from "@/lib/data/supabase/server";
 import {
   recommendFromAvailableItems,
@@ -77,10 +78,10 @@ export async function POST(request: Request) {
     available_items_text: availableText,
   };
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
+  const useGemini = hasGeminiKey();
   const openAiKey = process.env.OPENAI_API_KEY?.trim() || "";
 
-  if (!geminiKey && !openAiKey) {
+  if (!useGemini && !openAiKey) {
     return NextResponse.json(recommendFromAvailableItems(req));
   }
 
@@ -89,30 +90,17 @@ export async function POST(request: Request) {
     `User remaining targets: ${req.remaining_kcal} kcal, ${req.remaining_protein_g}g protein, ${req.remaining_carbs_g}g carbs, ${req.remaining_fats_g}g fats.`,
     `Diet: ${req.diet}. Strictly EXCLUDE these avoided foods: ${req.avoided_foods.join(", ") || "none"}.`,
     `Available foods typed by user: "${req.available_items_text}"`,
-    "Return ONLY valid JSON with exact keys:",
-    '{"mealTitle":"short title","coveredMacros":{"kcal":420,"protein_g":28,"carbs_g":52,"fats_g":8},"portionPlan":["item 1 with portion","item 2"],"budgetAddOns":["optional add-on 1"],"summaryNote":"1 concise sentence"}',
   ].join("\n");
 
   try {
     let rawOutput = "";
-    if (geminiKey) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.25,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
-      if (!res.ok) throw new Error(`Gemini ${res.status}`);
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      rawOutput = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    if (useGemini) {
+      const geminiRes = await generateJson<Record<string, unknown>>(
+        prompt,
+        '{"mealTitle":"short title","coveredMacros":{"kcal":420,"protein_g":28,"carbs_g":52,"fats_g":8},"portionPlan":["item 1 with portion","item 2"],"budgetAddOns":["optional add-on 1"],"summaryNote":"1 concise sentence"}',
+        { temperature: 0.25 },
+      );
+      rawOutput = geminiRes.raw;
     } else {
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
@@ -166,7 +154,7 @@ export async function POST(request: Request) {
         : [],
       summaryNote:
         typeof obj.summaryNote === "string" ? obj.summaryNote.trim().slice(0, 220) : "",
-      provider: geminiKey ? "gemini" : "openai",
+      provider: useGemini ? "gemini" : "openai",
     });
   } catch {
     return NextResponse.json(recommendFromAvailableItems(req));

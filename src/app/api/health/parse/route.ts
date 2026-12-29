@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { generateJson, hasGeminiKey } from "@/lib/ai/gemini";
 import { createClient } from "@/lib/data/supabase/server";
 import { parseMealLocally, type MealEntry } from "@/lib/health/health-smart";
 
@@ -52,41 +53,28 @@ export async function POST(request: Request) {
     );
   }
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
+  const useGemini = hasGeminiKey();
   const openAiKey = process.env.OPENAI_API_KEY?.trim() || "";
 
-  if (!geminiKey && !openAiKey) {
+  if (!useGemini && !openAiKey) {
     const meal = parseMealLocally(text);
     return NextResponse.json({ meal, provider: "local" });
   }
 
   const prompt = [
     "Estimate nutrition macros for the meal description below (Indian/vegetarian-aware).",
-    "Return ONLY a JSON object with exact keys:",
-    '{"label":"clean meal summary","kcal":450,"protein_g":28,"carbs_g":58,"fats_g":10}',
     `Meal: "${text}"`,
   ].join("\n");
 
   try {
     let rawOutput = "";
-    if (geminiKey) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
-          },
-        }),
-      });
-      if (!res.ok) throw new Error(`Gemini error ${res.status}`);
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      rawOutput = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    if (useGemini) {
+      const geminiRes = await generateJson<Record<string, unknown>>(
+        prompt,
+        '{"label":"clean meal summary","kcal":450,"protein_g":28,"carbs_g":58,"fats_g":10}',
+        { temperature: 0.1 },
+      );
+      rawOutput = geminiRes.raw;
     } else {
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
@@ -130,7 +118,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       meal,
-      provider: geminiKey ? "gemini" : "openai",
+      provider: useGemini ? "gemini" : "openai",
     });
   } catch {
     return NextResponse.json({

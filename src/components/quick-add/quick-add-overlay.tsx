@@ -178,6 +178,45 @@ export function QuickAddOverlay({
 
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [smartInput, setSmartInput] = useState("");
+  const [parsingSmart, setParsingSmart] = useState(false);
+
+  const handleSmartParse = async () => {
+    const phrase = smartInput.trim();
+    if (!phrase || parsingSmart || submitting) return;
+    setParsingSmart(true);
+    setFormError(null);
+    try {
+      const res = await fetch("/api/ai/parse-task", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: phrase }),
+      });
+      const json = (await res.json()) as {
+        task?: {
+          title: string;
+          due_date: string;
+          start_time: string;
+          priority: PriorityLevel;
+        };
+        error?: string;
+      };
+      if (!res.ok || !json.task) {
+        setFormError(json.error || "Could not parse that task phrase.");
+        return;
+      }
+      setTaskTitle(json.task.title);
+      setTaskDueDate(json.task.due_date);
+      setTaskStartTime(json.task.start_time || "");
+      setTaskPriority(json.task.priority);
+      setTaskErrors({});
+      setSmartInput("");
+    } catch {
+      setFormError("Could not reach the task parser right now.");
+    } finally {
+      setParsingSmart(false);
+    }
+  };
 
   // Sync prefill strictly on closed -> open transitions so typing never resets focus/state.
   if (open !== wasOpen) {
@@ -432,6 +471,37 @@ export function QuickAddOverlay({
               aria-labelledby="quick-add-tab-task"
             >
               <form onSubmit={handleTaskSubmit} noValidate className="flex flex-col gap-4">
+                {/* Natural language AI Quick Parse */}
+                <div className="flex items-center gap-2 rounded-xl border border-divider/60 bg-bg/75 p-1.5 pl-3">
+                  <input
+                    type="text"
+                    placeholder="Try: Submit lab report tomorrow 5pm high priority"
+                    aria-label="Describe task in natural language"
+                    value={smartInput}
+                    disabled={submitting || parsingSmart}
+                    onChange={(e) => setSmartInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && smartInput.trim()) {
+                        e.preventDefault();
+                        void handleSmartParse();
+                      }
+                    }}
+                    className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-muted/70 outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!smartInput.trim() || submitting || parsingSmart}
+                    onClick={() => void handleSmartParse()}
+                    className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-2.5 text-[11px] font-semibold text-white transition hover:opacity-92 disabled:opacity-45 cursor-pointer"
+                  >
+                    {parsingSmart ? (
+                      <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                    ) : (
+                      "Parse"
+                    )}
+                  </button>
+                </div>
+
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="quick-task-title" className="text-xs font-medium text-muted">
                     Task title

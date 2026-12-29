@@ -1,4 +1,9 @@
 import { NextResponse } from "next/server";
+import {
+  GeminiApiError,
+  analyzeImage,
+  hasGeminiKey,
+} from "@/lib/ai/gemini";
 import { createClient } from "@/lib/data/supabase/server";
 import { getToday, parseCalendarDate } from "@/lib/dates";
 import {
@@ -8,10 +13,6 @@ import {
 } from "@/lib/validations/finance-scan";
 
 export const runtime = "nodejs";
-
-const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash"] as const;
-const INVALID_KEY_MESSAGE =
-  "Invalid GEMINI_API_KEY — check .env.local and restart dev server.";
 
 class ScanApiError extends Error {
   status: number;
@@ -65,134 +66,6 @@ function parseProviderErrorMessage(bodyText: string): string {
   } catch {
     return bodyText.slice(0, 260).trim();
   }
-}
-
-async function callSingleGeminiModel(
-  model: string,
-  apiKey: string,
-  base64Image: string,
-  mimeType: string,
-  prompt: string,
-): Promise<{ ok: true; text: string } | { ok: false; status: number; detail: string }> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: base64Image } },
-          ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
-
-  if (!res.ok) {
-    const detail = parseProviderErrorMessage(await res.text());
-    return { ok: false, status: res.status, detail };
-  }
-
-  const json = (await res.json()) as {
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-      finishReason?: string;
-    }>;
-    promptFeedback?: { blockReason?: string };
-  };
-
-  if (json.promptFeedback?.blockReason) {
-    return {
-      ok: false,
-      status: 422,
-      detail: `Gemini blocked the image (${json.promptFeedback.blockReason}).`,
-    };
-  }
-
-  const parts = json.candidates?.[0]?.content?.parts ?? [];
-  const text = parts
-    .map((p) => p.text ?? "")
-    .join("")
-    .trim();
-
-  if (!text) {
-    const reason = json.candidates?.[0]?.finishReason ?? "empty response";
-    return {
-      ok: false,
-      status: 502,
-      detail: `Gemini returned no text (${reason}).`,
-    };
-  }
-
-  return { ok: true, text };
-}
-
-async function callGeminiVision(
-  apiKey: string,
-  base64Image: string,
-  mimeType: string,
-  prompt: string,
-): Promise<{ text: string; model: string }> {
-  let lastStatus = 502;
-  let lastDetail = "";
-
-  for (let i = 0; i < GEMINI_MODELS.length; i += 1) {
-    const model = GEMINI_MODELS[i]!;
-    const result = await callSingleGeminiModel(
-      model,
-      apiKey,
-      base64Image,
-      mimeType,
-      prompt,
-    );
-    if (result.ok) {
-      return { text: result.text, model };
-    }
-
-    lastStatus = result.status;
-    lastDetail = result.detail;
-
-    // Invalid or rejected API key — return immediately with clear setup message.
-    if (
-      result.status === 401 ||
-      result.status === 403 ||
-      (result.status === 400 && /api[_\s]?key|invalid.*key|unauthenticated/i.test(result.detail))
-    ) {
-      throw new ScanApiError(INVALID_KEY_MESSAGE, result.status);
-    }
-
-    // Try fallback model only if the current model was not found (404).
-    if (result.status === 404 && i < GEMINI_MODELS.length - 1) {
-      console.warn(`Scan model ${model} returned 404; trying fallback ${GEMINI_MODELS[i + 1]}`);
-      continue;
-    }
-
-    break;
-  }
-
-  if (lastStatus === 429) {
-    throw new ScanApiError(
-      `Gemini quota exceeded (429)${lastDetail ? `: ${lastDetail}` : "."}`,
-      429,
-    );
-  }
-  if (lastStatus === 404) {
-    throw new ScanApiError(
-      `Gemini vision model not found (404)${lastDetail ? `: ${lastDetail}` : "."}`,
-      502,
-    );
-  }
-
-  throw new ScanApiError(
-    `Gemini API error (${lastStatus})${lastDetail ? `: ${lastDetail}` : "."}`,
-    502,
-  );
 }
 
 async function callOpenAiVision(
@@ -289,9 +162,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim() || "";
+  const useGemini = hasGeminiKey();
   const openAiKey = process.env.OPENAI_API_KEY?.trim() || "";
-  if (!geminiKey && !openAiKey) {
+  if (!useGemini && !openAiKey) {
     return NextResponse.json(
       {
         error:
@@ -357,14 +230,13 @@ export async function POST(request: Request) {
     let rawOutput: string;
     let modelUsed: string | undefined;
 
-    if (geminiKey) {
-      const geminiRes = await callGeminiVision(
-        geminiKey,
+    if (useGemini) {
+      const geminiRes = await analyzeImage<unknown>(
         base64Image,
         file.type,
         prompt,
       );
-      rawOutput = geminiRes.text;
+      rawOutput = geminiRes.raw;
       modelUsed = geminiRes.model;
     } else {
       rawOutput = await callOpenAiVision(
@@ -388,13 +260,13 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       transactions,
-      provider: geminiKey ? "gemini" : "openai",
+      provider: useGemini ? "gemini" : "openai",
       model: modelUsed,
     });
   } catch (err) {
     console.error("Scan error:", err);
 
-    if (err instanceof ScanApiError) {
+    if (err instanceof GeminiApiError || err instanceof ScanApiError) {
       return NextResponse.json(
         { error: err.message },
         { status: err.status },

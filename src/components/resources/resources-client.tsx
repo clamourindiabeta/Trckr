@@ -183,8 +183,67 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
     show({ message: "All locked folders are now locked.", tone: "neutral" });
   };
 
+  const serverUsedBytes = data.usage?.used_bytes ?? 0;
+  const [usedBytes, setUsedBytes] = useState<number>(serverUsedBytes);
+  const [summaryModal, setSummaryModal] = useState<{
+    title: string;
+    loading: boolean;
+    bullets: string[];
+    error: string | null;
+  } | null>(null);
+
+  const handleSummarizeFile = async (file: ResourceFileWithKind) => {
+    setOpenMenuId(null);
+    const label = file.name.replace(/\.txt$/i, "");
+    setSummaryModal({
+      title: label,
+      loading: true,
+      bullets: [],
+      error: null,
+    });
+    try {
+      const res = await fetch("/api/ai/summarize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: label,
+          text: file.description ?? "",
+          kind: "resource",
+        }),
+      });
+      const json = (await res.json()) as { bullets?: string[]; error?: string };
+      if (!res.ok || !json.bullets) {
+        setSummaryModal({
+          title: label,
+          loading: false,
+          bullets: [],
+          error: json.error || "Could not summarize this resource.",
+        });
+        return;
+      }
+      setSummaryModal({
+        title: label,
+        loading: false,
+        bullets: json.bullets,
+        error: null,
+      });
+    } catch {
+      setSummaryModal({
+        title: label,
+        loading: false,
+        bullets: [],
+        error: "Network error while summarizing.",
+      });
+    }
+  };
+  const [prevServerUsedBytes, setPrevServerUsedBytes] = useState<number>(serverUsedBytes);
+  if (serverUsedBytes !== prevServerUsedBytes) {
+    setPrevServerUsedBytes(serverUsedBytes);
+    setUsedBytes(serverUsedBytes);
+  }
+
   const storage = formatStorageSummary(
-    data.usage?.used_bytes ?? 0,
+    usedBytes,
     data.usage?.quota_bytes ?? 0,
   );
 
@@ -257,17 +316,31 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
       window.open(bookmark, "_blank", "noopener,noreferrer");
       return;
     }
-    const res = await getResourceSignedUrlAction(file.id);
-    if (!res.ok) {
-      show({ message: res.error, tone: "neutral" });
-      return;
+    try {
+      const res = await getResourceSignedUrlAction(file.id);
+      if (!res.ok) {
+        console.error("Resource open error:", { fileId: file.id, error: res.error });
+        show({ message: res.error, tone: "error" });
+        return;
+      }
+      window.open(res.url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      console.error("Resource open exception:", err);
+      show({
+        message:
+          err instanceof Error
+            ? err.message
+            : "Could not open this file right now.",
+        tone: "error",
+      });
     }
-    window.open(res.url, "_blank", "noopener,noreferrer");
   };
 
   const handleDeleteFile = async (file: ResourceFileWithKind) => {
     setOpenMenuId(null);
+    const sizeDelta = Math.max(0, Number(file.size_bytes) || 0);
     setHiddenFileIds((prev) => new Set(prev).add(file.id));
+    setUsedBytes((prev) => Math.max(0, prev - sizeDelta));
     const res = await trashResourceFileAction(file.id);
     if (!res.ok) {
       setHiddenFileIds((prev) => {
@@ -275,6 +348,7 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
         next.delete(file.id);
         return next;
       });
+      setUsedBytes((prev) => prev + sizeDelta);
       show({ message: res.error, tone: "error" });
       return;
     }
@@ -284,6 +358,7 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
       actionLabel: "Undo",
       durationMs: 6000,
       onAction: () => {
+        setUsedBytes((prev) => prev + sizeDelta);
         void restoreResourceFileAction(file.id).then((r) => {
           if (r.ok) {
             setHiddenFileIds((prev) => {
@@ -292,6 +367,8 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
               return next;
             });
             router.refresh();
+          } else {
+            setUsedBytes((prev) => Math.max(0, prev - sizeDelta));
           }
         });
       },
@@ -392,7 +469,9 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
             <span className="h-1.5 w-full overflow-hidden rounded-full bg-divider/70">
               <span
                 className="block h-full rounded-full bg-sage transition-all duration-300"
-                style={{ width: `${Math.max(4, storage.percent)}%` }}
+                style={{
+                  width: `${storage.percent <= 0 ? 0 : Math.max(2, storage.percent)}%`,
+                }}
               />
             </span>
           </div>
@@ -840,6 +919,13 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
                             </button>
                             <button
                               type="button"
+                              onClick={() => void handleSummarizeFile(file)}
+                              className="flex w-full rounded-xl px-3 py-2 text-left text-xs font-medium text-ink hover:bg-bg cursor-pointer"
+                            >
+                              Summarize
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => {
                                 setOpenMenuId(null);
                                 setRenameKey((k) => k + 1);
@@ -897,6 +983,7 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
         onClose={() => setUploadOpen(false)}
         onSaved={(message, savedFile) => {
           if (savedFile) {
+            setUsedBytes((prev) => prev + Math.max(0, Number(savedFile.size_bytes) || 0));
             setRecentAddedFiles((prev) => [
               savedFile,
               ...prev.filter((f) => f.id !== savedFile.id),
@@ -973,6 +1060,57 @@ export function ResourcesClient({ data }: ResourcesClientProps) {
           show({ message: "Folder unlocked.", tone: "success" });
         }}
       />
+
+      {summaryModal ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Summary for ${summaryModal.title}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-sm"
+          onClick={() => setSummaryModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex w-full max-w-md flex-col gap-3 rounded-[24px] border border-white/80 bg-white/95 p-6 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                  AI 3-bullet takeaway
+                </p>
+                <h3 className="truncate font-heading text-lg font-medium text-ink">
+                  {summaryModal.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close summary"
+                onClick={() => setSummaryModal(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-bg hover:text-ink cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+            {summaryModal.loading ? (
+              <div className="flex flex-col gap-2 py-2">
+                <div className="h-3 w-full animate-pulse rounded-full bg-divider/60" />
+                <div className="h-3 w-5/6 animate-pulse rounded-full bg-divider/50" />
+                <div className="h-3 w-4/6 animate-pulse rounded-full bg-divider/40" />
+              </div>
+            ) : summaryModal.error ? (
+              <p role="alert" className="text-xs font-medium text-danger">
+                {summaryModal.error}
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-2 pl-4 text-sm text-ink list-disc">
+                {summaryModal.bullets.map((b, i) => (
+                  <li key={i}>{b}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : null}
 
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
     </div>
