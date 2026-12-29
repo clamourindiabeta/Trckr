@@ -349,10 +349,10 @@ export function DashboardClient({
 
   return (
     <div className="flex w-full flex-col">
-      {/* FULL-BLEED ATMOSPHERIC SCENE HEADER (Row 2 starts cleanly below sticky Row 1 AppHeader — zero overlap) */}
+      {/* ATMOSPHERIC SCENE HEADER (aligned clear of floating sidebar on tablet/desktop) */}
       <section
         aria-label="Daily scene and greeting"
-        className="relative -mt-[64px] flex min-h-[340px] flex-col justify-between gap-5 overflow-hidden px-4 pb-14 pt-[80px] sm:px-6 tablet:-ml-[92px] tablet:min-h-[380px] tablet:pl-[124px] tablet:pr-8 tablet:pt-[86px] laptop:-ml-[268px] laptop:min-h-[400px] laptop:pl-[308px] laptop:pr-10 laptop:pt-[90px]"
+        className="relative -mt-[64px] flex min-h-[340px] flex-col justify-between gap-5 overflow-hidden pb-14 pt-[80px] tablet:min-h-[380px] tablet:rounded-bl-[28px] tablet:pb-16 tablet:pt-[86px] laptop:min-h-[400px] laptop:pt-[90px]"
       >
         <SceneBackdrop
           scene={activeScene}
@@ -361,8 +361,8 @@ export function DashboardClient({
           avatarUrl={avatarUrl ?? null}
         />
 
-        {/* Row 2: greeting left (open sky), vertically stacked frosted HUD pills right */}
-        <div className="relative z-10 mt-2 flex flex-1 flex-col justify-between gap-6 laptop:flex-row laptop:items-start laptop:justify-between">
+        {/* Row 2: matches Daily Brief / Bento Grid container edge-for-edge */}
+        <div className="relative z-10 mx-auto mt-2 flex w-full max-w-[1400px] flex-1 flex-col justify-between gap-6 px-3 tablet:px-5 laptop:flex-row laptop:items-start laptop:justify-between laptop:px-6">
           {/* Upper Left: Eyebrow + 2-line Fraunces Greeting + Word of Year */}
           <div className="flex max-w-xl flex-col gap-2.5">
             <LiveClockLabel
