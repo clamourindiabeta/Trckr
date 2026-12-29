@@ -478,7 +478,7 @@ export function SettingsClient({
   return (
     <form onSubmit={handleSaveAll} noValidate className="flex flex-col gap-6 pb-12">
       {/* SPACIOUS TOP HEADER */}
-      <header className="flex flex-col gap-4 pt-1 laptop:flex-row laptop:items-end laptop:justify-between">
+      <header className="flex flex-col gap-4 pt-[max(0.25rem,env(safe-area-inset-top))] laptop:flex-row laptop:items-end laptop:justify-between">
         <div className="flex flex-col gap-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">
             Preferences &amp; Account · 2027
@@ -1031,7 +1031,7 @@ export function SettingsClient({
           {/* CARD 4: NOTIFICATIONS */}
           <section
             id="settings-notifications"
-            className="scroll-mt-6 flex flex-col gap-4 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg)] p-6 shadow-[var(--shadow-1)] backdrop-blur-xl"
+            className="scroll-mt-[calc(1.5rem+env(safe-area-inset-top))] flex flex-col gap-4 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg)] p-6 pt-[max(1.5rem,env(safe-area-inset-top))] shadow-[var(--shadow-1)] backdrop-blur-xl"
           >
             <h2 className="font-heading text-xl font-medium text-ink">
               Notifications

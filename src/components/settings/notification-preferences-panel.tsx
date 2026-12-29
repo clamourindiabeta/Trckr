@@ -81,6 +81,14 @@ function getServerCapability(): BrowserNotificationCapability {
   return SERVER_CAPABILITY;
 }
 
+function getClientIsNative(): boolean {
+  return isNativeNotificationPlatform();
+}
+
+function getServerIsNative(): boolean {
+  return false;
+}
+
 const SLOT_LABELS = ["Morning", "Afternoon", "Evening"] as const;
 
 export function NotificationPreferencesPanel({
@@ -116,7 +124,11 @@ export function NotificationPreferencesPanel({
   >(null);
   const [nativePermStatus, setNativePermStatus] =
     useState<NotificationPermissionStatus>("prompt");
-  const [isNativeApp, setIsNativeApp] = useState(false);
+  const isNativeApp = useSyncExternalStore(
+    subscribeNoop,
+    getClientIsNative,
+    getServerIsNative,
+  );
   const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null);
   const [devices, setDevices] = useState<ConnectedDeviceSummary[]>([]);
   const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null);
@@ -133,9 +145,12 @@ export function NotificationPreferencesPanel({
     getClientCapability,
     getServerCapability,
   );
+  const rawWebPerm = permissionOverride ?? baseCapability.permission;
   const effectivePermission: NotificationPermissionStatus | "unsupported" = isNativeApp
     ? nativePermStatus
-    : permissionOverride ?? baseCapability.permission;
+    : rawWebPerm === "default"
+      ? "prompt"
+      : rawWebPerm;
   const connected = isNativeApp
     ? nativePermStatus === "granted"
     : isSubscribed && effectivePermission === "granted";
@@ -147,10 +162,8 @@ export function NotificationPreferencesPanel({
 
   useEffect(() => {
     let active = true;
-    const native = isNativeNotificationPlatform();
     const syncNativeStatus = () => {
-      if (native) {
-        setIsNativeApp(true);
+      if (isNativeApp) {
         void checkNotificationPermission().then((st) => {
           if (active) setNativePermStatus(st);
         });
@@ -158,24 +171,26 @@ export function NotificationPreferencesPanel({
     };
     const initTimer = window.setTimeout(syncNativeStatus, 0);
     const onVisible = () => {
-      if (document.visibilityState === "visible" && native) {
+      if (document.visibilityState === "visible" && isNativeApp) {
         syncNativeStatus();
       }
     };
     document.addEventListener("visibilitychange", onVisible);
 
-    void getCurrentBrowserPushEndpoint().then((endpoint) => {
-      if (active) setCurrentEndpoint(endpoint);
-    });
-    void listConnectedDevicesAction().then((res) => {
-      if (active && res.ok) setDevices(res.devices);
-    });
+    if (!isNativeApp) {
+      void getCurrentBrowserPushEndpoint().then((endpoint) => {
+        if (active) setCurrentEndpoint(endpoint);
+      });
+      void listConnectedDevicesAction().then((res) => {
+        if (active && res.ok) setDevices(res.devices);
+      });
+    }
     return () => {
       active = false;
       window.clearTimeout(initTimer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [isNativeApp]);
 
   const handleEnableDevice = async () => {
     if (subBusy) return;
@@ -373,19 +388,19 @@ export function NotificationPreferencesPanel({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-semibold text-ink">
-                  {connected
-                    ? isNativeApp
-                      ? "Notifications are active on this device"
-                      : "Push notifications are active and connected"
-                    : effectivePermission === "denied"
-                      ? isNativeApp
-                        ? "Notifications are not allowed"
-                        : "Notifications are blocked in your browser"
-                      : !isNativeApp && !baseCapability.supported
-                        ? "Push notifications unavailable on this browser"
-                        : effectivePermission === "granted"
-                          ? "Ready to connect this device"
-                          : "Turn on gentle background reminders"}
+                  {isNativeApp
+                    ? connected
+                      ? "App notifications are enabled"
+                      : "App notifications are not enabled"
+                    : connected
+                      ? "Push notifications are active and connected"
+                      : effectivePermission === "denied"
+                        ? "Notifications are blocked in your browser"
+                        : !baseCapability.supported
+                          ? "Push notifications unavailable on this browser"
+                          : effectivePermission === "granted"
+                            ? "Ready to connect this device"
+                            : "Turn on gentle background reminders"}
                 </p>
                 <span
                   className={cn(
@@ -397,25 +412,33 @@ export function NotificationPreferencesPanel({
                         : "bg-divider/55 text-muted",
                   )}
                 >
-                  {effectivePermission === "granted"
-                    ? "Allowed"
-                    : effectivePermission === "denied"
-                      ? "Not allowed"
-                      : "Ask every time"}
+                  {isNativeApp
+                    ? effectivePermission === "granted"
+                      ? "Allowed"
+                      : "Not enabled"
+                    : effectivePermission === "granted"
+                      ? "Allowed"
+                      : effectivePermission === "denied"
+                        ? "Not allowed"
+                        : "Ask every time"}
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-muted">
-                {connected
-                  ? "Receiving morning briefings, habit reminders, and reflection alerts."
-                  : effectivePermission === "denied"
-                    ? isNativeApp
+                {isNativeApp
+                  ? connected
+                    ? "Reminders are delivered directly by the Aura Android app."
+                    : effectivePermission === "denied"
                       ? "Enable in Phone Settings → Apps → Aura → Permissions → Notifications."
-                      : "Allow notifications for this site in your browser settings to re-enable alerts."
-                    : !isNativeApp && !baseCapability.supported
-                      ? "On iPhone or iPad (iOS 16.4+), add Aura to your Home Screen first."
-                      : !isNativeApp && !vapidPublicKey
-                        ? "Set NEXT_PUBLIC_VAPID_PUBLIC_KEY on the server to enable device registration."
-                        : "Get morning briefings, habit nudges, and evening reflections even when the app is closed."}
+                      : "Allow Aura to send native reminders directly to your notification shade."
+                  : connected
+                    ? "Receiving morning briefings, habit reminders, and reflection alerts."
+                    : effectivePermission === "denied"
+                      ? "Allow notifications for this site in your browser settings to re-enable alerts."
+                      : !baseCapability.supported
+                        ? "On iPhone or iPad (iOS 16.4+), add Aura to your Home Screen first."
+                        : !vapidPublicKey
+                          ? "Set NEXT_PUBLIC_VAPID_PUBLIC_KEY on the server to enable device registration."
+                          : "Get morning briefings, habit nudges, and evening reflections even when the tab is closed."}
               </p>
             </div>
           </div>
@@ -429,7 +452,7 @@ export function NotificationPreferencesPanel({
                   onClick={() => void handleEnableDevice()}
                   className="inline-flex min-h-[38px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-50 cursor-pointer"
                 >
-                  {subBusy ? "Requesting…" : "Enable Notifications"}
+                  {subBusy ? "Requesting…" : "Enable app notifications"}
                 </button>
               ) : (
                 <button
@@ -438,7 +461,7 @@ export function NotificationPreferencesPanel({
                   onClick={() => void handleSendTestPush()}
                   className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
                 >
-                  {testBusy ? "Sending…" : "Send Test Notification"}
+                  {testBusy ? "Sending…" : "Test notification"}
                 </button>
               )
             ) : (
@@ -460,7 +483,7 @@ export function NotificationPreferencesPanel({
                       onClick={() => void handleEnableDevice()}
                       className="inline-flex min-h-[38px] items-center justify-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-50 cursor-pointer"
                     >
-                      {subBusy ? "Connecting…" : "Enable Notifications"}
+                      {subBusy ? "Connecting…" : "Turn on reminders"}
                     </button>
                   )
                 ) : null}
@@ -472,7 +495,7 @@ export function NotificationPreferencesPanel({
                     onClick={() => void handleSendTestPush()}
                     className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--divider)] bg-white px-4 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] disabled:opacity-55 cursor-pointer"
                   >
-                    {testBusy ? "Sending…" : "Send Test Notification"}
+                    {testBusy ? "Sending…" : "Test notification"}
                   </button>
                 ) : null}
               </>
@@ -499,57 +522,73 @@ export function NotificationPreferencesPanel({
       </div>
 
       {/* Connected Devices Card */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[var(--divider)]/75 bg-white/85 p-5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold text-ink">Connected devices</h3>
-            <p className="text-[11px] text-muted">
-              Works across Chrome, Edge, Firefox, and Safari/iOS Home Screen PWA.
-            </p>
+      {isNativeApp ? (
+        connected ? (
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--divider)]/75 bg-white/85 px-5 py-4 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
+            <div className="flex min-w-0 items-center gap-2.5 text-xs">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+              <span className="truncate font-semibold text-ink">
+                This Android device (Native App)
+              </span>
+            </div>
+            <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200/80">
+              Connected
+            </span>
           </div>
-          <span className="rounded-full bg-[var(--paper)] px-2.5 py-0.5 text-[11px] font-semibold text-ink tabular-nums">
-            {devices.length}
-          </span>
-        </div>
+        ) : null
+      ) : (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[var(--divider)]/75 bg-white/85 p-5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-ink">Connected devices</h3>
+              <p className="text-[11px] text-muted">
+                Works across Chrome, Edge, Firefox, and Safari/iOS Home Screen PWA.
+              </p>
+            </div>
+            <span className="rounded-full bg-[var(--paper)] px-2.5 py-0.5 text-[11px] font-semibold text-ink tabular-nums">
+              {devices.length}
+            </span>
+          </div>
 
-        {devices.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[var(--divider)]/80 bg-[var(--paper)]/55 px-3.5 py-4 text-center text-xs text-muted">
-            No devices subscribed yet. Tap &ldquo;Turn on reminders&rdquo; above to connect this browser.
-          </p>
-        ) : (
-          <ul className="divide-y divide-[var(--divider)]/55">
-            {devices.map((device) => {
-              const isThisDevice = Boolean(currentEndpoint && device.endpoint === currentEndpoint);
-              return (
-                <li
-                  key={device.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
-                    <span className="truncate font-medium text-ink">
-                      {device.device_label}
-                    </span>
-                    {isThisDevice ? (
-                      <span className="rounded-full bg-[var(--accent-primary)]/10 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
-                        This device
-                      </span>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={Boolean(removingDeviceId)}
-                    onClick={() => void handleRemoveDevice(device)}
-                    className="rounded-full px-2.5 py-1 text-[11px] font-medium text-muted transition hover:bg-[var(--paper)] hover:text-danger cursor-pointer disabled:opacity-50"
+          {devices.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[var(--divider)]/80 bg-[var(--paper)]/55 px-3.5 py-4 text-center text-xs text-muted">
+              No devices subscribed yet. Tap &ldquo;Turn on reminders&rdquo; above to connect this browser.
+            </p>
+          ) : (
+            <ul className="divide-y divide-[var(--divider)]/55">
+              {devices.map((device) => {
+                const isThisDevice = Boolean(currentEndpoint && device.endpoint === currentEndpoint);
+                return (
+                  <li
+                    key={device.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
                   >
-                    {removingDeviceId === device.id ? "Removing…" : "Remove"}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
+                      <span className="truncate font-medium text-ink">
+                        {device.device_label}
+                      </span>
+                      {isThisDevice ? (
+                        <span className="rounded-full bg-[var(--accent-primary)]/10 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                          This device
+                        </span>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(removingDeviceId)}
+                      onClick={() => void handleRemoveDevice(device)}
+                      className="rounded-full px-2.5 py-1 text-[11px] font-medium text-muted transition hover:bg-[var(--paper)] hover:text-danger cursor-pointer disabled:opacity-50"
+                    >
+                      {removingDeviceId === device.id ? "Removing…" : "Remove"}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* Category Toggles Card */}
       <div className="flex flex-col gap-4 rounded-2xl border border-[var(--divider)]/75 bg-white/85 p-5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
