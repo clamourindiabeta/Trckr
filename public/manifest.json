@@ -1,6 +1,6 @@
 {
-  "name": "TRCKR — Personal Planner",
-  "short_name": "trckr",
+  "name": "Aura",
+  "short_name": "Aura",
   "description": "One calm place to plan habits, tasks, health, finances, goals, and content all year.",
   "start_url": "/dashboard",
   "scope": "/",

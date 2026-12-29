@@ -20,7 +20,7 @@ function sanitizeUrl(candidate) {
 self.addEventListener("push", (event) => {
   let payload = {
     title: "You have a planner reminder",
-    body: "Open TRCKR to view your reminder.",
+    body: "Open Aura to view your reminder.",
     url: "/dashboard",
     tag: "trckr-reminder",
     icon: "/icons/icon-192.png",
