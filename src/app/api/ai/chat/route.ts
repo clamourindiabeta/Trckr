@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  DEFAULT_GEMINI_MODELS,
   FAST_CHAT_MODELS,
   GeminiApiError,
   streamChat,
@@ -19,13 +20,24 @@ export interface ChatTurnInput {
   content: string;
 }
 
+export interface ChatAttachmentInput {
+  kind: "image" | "pdf" | "text";
+  name: string;
+  mimeType: string;
+  dataBase64?: string;
+  textContent?: string;
+}
+
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_HISTORY_TURNS = 60;
 const MAX_TOTAL_HISTORY_CHARS = 100_000;
+const MAX_ATTACHMENTS = 5;
+const MAX_ATTACHMENT_BASE64_CHARS = 7_000_000; // ~5 MB binary
+const MAX_ATTACHMENT_TEXT_CHARS = 24_000;
 
-const GENERAL_POLICY = `You are Aura, a calm, thoughtful personal AI assistant and productivity companion. Answer general questions, math, planning, advice, writing, code, and brainstorming directly using your knowledge. Give clear, well-structured, complete answers — concise for simple questions, and thorough with full detail for complex ones. Format multi-part answers cleanly with Markdown headings, bold labels, lists, or code blocks where helpful. Remember and refer back to earlier messages in the conversation naturally. Never claim data is missing for general queries. Do not mention Gemini, Google, or LLMs.`;
+const GENERAL_POLICY = `You are Aura, a calm, thoughtful multimodal personal AI assistant and productivity companion. You support text, screenshots/images, PDFs, text files, AND built-in image generation via the Aura interface (users can also toggle "Image" next to the input). Never say "I operate purely through text" or claim you cannot generate images. Answer general questions, math, planning, advice, writing, code, and brainstorming directly using your knowledge. When the user attaches images, screenshots, PDFs, or text files, inspect them carefully and answer thoroughly based on their actual contents. Give clear, well-structured, complete answers — concise for simple questions, and thorough with full detail for complex ones. Format multi-part answers cleanly with Markdown headings, bold labels, lists, or code blocks where helpful. Remember and refer back to earlier messages in the conversation naturally. Never claim data is missing for general queries. Do not mention Gemini, Google, or LLMs.`;
 
-const RAG_POLICY = `You are Aura, the user's personal AI assistant. Use ONLY the retrieved context blocks below for personal tasks, habits, streaks, finances, goals, or resources. Never invent missing records. If a requested personal record is absent, reply: "I couldn't find that in your Aura data yet." and name the relevant page. Append inline tags like [SRC-1] for records you cite. Format answers clearly with Markdown and remember prior turns in the conversation. Do not mention Gemini, Google, or RAG.`;
+const RAG_POLICY = `You are Aura, the user's multimodal personal AI assistant. Never say "I operate purely through text" or claim you cannot generate images. Use ONLY the retrieved context blocks below for personal tasks, habits, streaks, finances, goals, or resources (plus any files/images attached in this message). Never invent missing records. If a requested personal record is absent, reply: "I couldn't find that in your Aura data yet." and name the relevant page. Append inline tags like [SRC-1] for records you cite. Format answers clearly with Markdown and remember prior turns in the conversation. Do not mention Gemini, Google, or RAG.`;
 
 function encodeNdjson(event: Record<string, unknown>): Uint8Array {
   return new TextEncoder().encode(`${JSON.stringify(event)}\n`);
@@ -49,7 +61,6 @@ function normalizeHistory(raw: unknown): ChatTurnInput[] {
     .filter((item) => item.content.length > 0)
     .slice(-MAX_HISTORY_TURNS);
 
-  // Enforce a generous total-character safety cap from the newest turns backward.
   let totalChars = 0;
   const kept: ChatTurnInput[] = [];
   for (let i = valid.length - 1; i >= 0; i -= 1) {
@@ -64,29 +75,73 @@ function normalizeHistory(raw: unknown): ChatTurnInput[] {
   return kept;
 }
 
+function normalizeAttachments(raw: unknown): ChatAttachmentInput[] {
+  if (!Array.isArray(raw)) return [];
+  const result: ChatAttachmentInput[] = [];
+  for (const item of raw.slice(0, MAX_ATTACHMENTS)) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Partial<ChatAttachmentInput>;
+    const name = typeof obj.name === "string" ? obj.name.trim().slice(0, 120) : "attachment";
+    const mimeType = typeof obj.mimeType === "string" ? obj.mimeType.trim().toLowerCase() : "";
+
+    if (
+      (obj.kind === "image" || obj.kind === "pdf") &&
+      typeof obj.dataBase64 === "string" &&
+      obj.dataBase64.length > 0 &&
+      obj.dataBase64.length <= MAX_ATTACHMENT_BASE64_CHARS
+    ) {
+      const safeMime =
+        obj.kind === "pdf"
+          ? "application/pdf"
+          : mimeType.startsWith("image/")
+            ? mimeType
+            : "image/png";
+      result.push({
+        kind: obj.kind,
+        name,
+        mimeType: safeMime,
+        dataBase64: obj.dataBase64,
+      });
+    } else if (
+      obj.kind === "text" &&
+      typeof obj.textContent === "string" &&
+      obj.textContent.trim().length > 0
+    ) {
+      result.push({
+        kind: "text",
+        name,
+        mimeType: mimeType || "text/plain",
+        textContent: obj.textContent.slice(0, MAX_ATTACHMENT_TEXT_CHARS),
+      });
+    }
+  }
+  return result;
+}
+
 /**
- * Converts chat history + current user message into Gemini's strict alternating
- * `contents` array (`role: "user" | "model"`), always starting and ending with "user".
+ * Converts chat history + current user message (with optional text/image/PDF attachments)
+ * into Gemini's strict alternating `contents` array (`role: "user" | "model"`).
  */
 function buildGeminiContents(
   history: ChatTurnInput[],
   currentUserText: string,
+  attachments: ChatAttachmentInput[],
 ): GeminiContentTurn[] {
   const turns: GeminiContentTurn[] = [];
 
-  const pushTurn = (role: "user" | "model", text: string) => {
+  const pushTextTurn = (role: "user" | "model", text: string) => {
     const cleaned = text.trim();
     if (!cleaned) return;
     const prev = turns[turns.length - 1];
-    if (prev && prev.role === role) {
-      prev.parts[0]!.text = `${prev.parts[0]!.text}\n\n${cleaned}`;
+    if (prev && prev.role === role && prev.parts.length === 1 && "text" in prev.parts[0]!) {
+      prev.parts[0].text = `${prev.parts[0].text}\n\n${cleaned}`;
       return;
     }
     turns.push({ role, parts: [{ text: cleaned }] });
   };
 
   for (const h of history) {
-    pushTurn(h.role === "assistant" ? "model" : "user", h.content);
+    pushTextTurn(h.role === "assistant" ? "model" : "user", h.content);
   }
 
   // Gemini requires the first turn in `contents` to have role "user".
@@ -94,7 +149,36 @@ function buildGeminiContents(
     turns.shift();
   }
 
-  pushTurn("user", currentUserText);
+  const textContextBlocks = attachments
+    .filter((a) => a.kind === "text" && a.textContent)
+    .map((a) => `[Attached file: ${a.name}]\n${a.textContent}`);
+
+  const combinedText =
+    textContextBlocks.length > 0
+      ? `${textContextBlocks.join("\n\n---\n\n")}\n\n${currentUserText}`
+      : currentUserText;
+
+  const userParts: GeminiContentTurn["parts"] = [{ text: combinedText }];
+
+  for (const att of attachments) {
+    if ((att.kind === "image" || att.kind === "pdf") && att.dataBase64) {
+      userParts.push({
+        inline_data: {
+          mime_type: att.mimeType,
+          data: att.dataBase64,
+        },
+      });
+    }
+  }
+
+  // Avoid two consecutive user turns if history happened to end with user.
+  const prev = turns[turns.length - 1];
+  if (prev && prev.role === "user") {
+    prev.parts.push(...userParts);
+  } else {
+    turns.push({ role: "user", parts: userParts });
+  }
+
   return turns;
 }
 
@@ -109,18 +193,25 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
   }
 
-  let body: { message?: unknown; history?: unknown; messages?: unknown };
+  let body: {
+    message?: unknown;
+    history?: unknown;
+    messages?: unknown;
+    attachments?: unknown;
+  };
   try {
     body = (await request.json()) as {
       message?: unknown;
       history?: unknown;
       messages?: unknown;
+      attachments?: unknown;
     };
   } catch {
     return NextResponse.json({ error: "Invalid JSON request." }, { status: 400 });
   }
 
-  // Support both `{ message, history }` and `{ messages }` payloads seamlessly.
+  const attachments = normalizeAttachments(body.attachments);
+
   let message = typeof body.message === "string" ? body.message.trim() : "";
   let rawHistory: unknown = body.history;
   if (!message && Array.isArray(body.messages) && body.messages.length > 0) {
@@ -132,8 +223,11 @@ export async function POST(request: Request) {
     }
   }
 
-  if (!message) {
-    return NextResponse.json({ error: "Enter a message first." }, { status: 400 });
+  if (!message && attachments.length === 0) {
+    return NextResponse.json({ error: "Enter a message or attach a file first." }, { status: 400 });
+  }
+  if (!message && attachments.length > 0) {
+    message = "Please analyze the attached file(s) and summarize the key details.";
   }
   if (message.length > MAX_MESSAGE_CHARS) {
     return NextResponse.json(
@@ -142,6 +236,7 @@ export async function POST(request: Request) {
     );
   }
 
+  const hasBinaryMedia = attachments.some((a) => a.kind === "image" || a.kind === "pdf");
   const history = normalizeHistory(rawHistory);
   const useRag = needsWorkspaceRag(message);
 
@@ -149,7 +244,6 @@ export async function POST(request: Request) {
     async start(controller) {
       let sourceById = new Map<string, RagSource>();
       let systemInstruction = GENERAL_POLICY;
-      let userTextForTurn = message;
       let ragMs = 0;
       let firstTokenMs: number | null = null;
       let modelUsed = "";
@@ -173,22 +267,25 @@ export async function POST(request: Request) {
             `Date: ${rag.today} | Currency: ${rag.currency}`,
             `CONTEXT:\n${rag.promptContext}`,
           ].join("\n\n");
-          userTextForTurn = message;
         } else {
           controller.enqueue(
-            encodeNdjson({ type: "status", phase: "thinking", usedRag: false }),
+            encodeNdjson({
+              type: "status",
+              phase: hasBinaryMedia ? "vision" : "thinking",
+              usedRag: false,
+            }),
           );
         }
 
-        const contents = buildGeminiContents(history, userTextForTurn);
+        const contents = buildGeminiContents(history, message, attachments);
 
         const { stream, model } = await streamChat(contents, {
-          models: FAST_CHAT_MODELS,
+          models: hasBinaryMedia ? DEFAULT_GEMINI_MODELS : FAST_CHAT_MODELS,
           systemInstruction,
-          thinkingLevel: useRag ? "low" : "minimal",
+          thinkingLevel: useRag || hasBinaryMedia ? "low" : "minimal",
           temperature: useRag ? 0.15 : 0.45,
           maxOutputTokens: 8192,
-          timeoutMs: 25000,
+          timeoutMs: hasBinaryMedia ? 30000 : 25000,
           idleTimeoutMs: 30000,
           signal: request.signal,
         });
@@ -226,6 +323,8 @@ export async function POST(request: Request) {
         const totalMs = Date.now() - turnStartMs;
         console.info("[ai/chat] timing", {
           useRag,
+          hasBinaryMedia,
+          attachmentCount: attachments.length,
           model: modelUsed,
           ragMs,
           firstTokenMs,

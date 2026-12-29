@@ -330,7 +330,7 @@ export async function generateText(
 
 export interface GeminiContentTurn {
   role: "user" | "model";
-  parts: Array<{ text: string }>;
+  parts: GeminiPart[];
 }
 
 export interface GeminiStreamOptions extends GeminiRequestOptions {
