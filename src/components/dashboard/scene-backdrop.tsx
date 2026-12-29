@@ -420,8 +420,9 @@ export function SceneBackdrop({
           </g>
         ) : null}
 
-        {/* Celestial body moving smoothly along parabolic arc */}
+        {/* Celestial body moving smoothly along parabolic arc (desktop/tablet; mobile uses dedicated orb below) */}
         <motion.g
+          className="hidden sm:block"
           animate={{ x: orb.cx, y: orb.cy }}
           transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
         >
@@ -607,6 +608,52 @@ export function SceneBackdrop({
           </g>
         </g>
       </svg>
+
+      {/* Dedicated mobile celestial body positioned cleanly in open sky below top-right pill */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute right-5 top-[68px] z-0 flex h-16 w-16 items-center justify-center sm:hidden"
+      >
+        <span
+          className="absolute -inset-6 rounded-full"
+          style={{
+            background: `radial-gradient(circle, ${p.orbCorona} 0%, ${p.hazeColor} 40%, transparent 72%)`,
+            opacity: p.isNight ? 0.55 : 0.72,
+          }}
+        />
+        <svg viewBox="-48 -48 96 96" className="relative h-16 w-16 overflow-visible">
+          <defs>
+            <mask id="trckr-mobile-crescent-mask">
+              <rect x="-48" y="-48" width="96" height="96" fill="white" />
+              <circle cx="11" cy="-9" r="24" fill="black" />
+            </mask>
+          </defs>
+          {p.isNight ? (
+            <g mask="url(#trckr-mobile-crescent-mask)">
+              <circle cx="0" cy="0" r="27" fill={p.orbColor} />
+              <circle cx="-11" cy="5" r="4.8" fill="#C4CFD4" opacity="0.45" />
+              <circle cx="-4" cy="-12" r="3.2" fill="#C4CFD4" opacity="0.38" />
+              <circle cx="-14" cy="-5" r="2.4" fill="#B8C5CB" opacity="0.4" />
+              <circle cx="2" cy="14" r="3.8" fill="#C4CFD4" opacity="0.3" />
+            </g>
+          ) : (
+            <g>
+              <g className="scene-sun-rays" opacity="0.35">
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <polygon
+                    key={i}
+                    points="-2.5,-34 2.5,-34 0,-46"
+                    fill={p.orbColor}
+                    transform={`rotate(${i * 30})`}
+                  />
+                ))}
+              </g>
+              <circle cx="0" cy="0" r="26" fill={p.orbColor} opacity="0.96" />
+              <circle cx="0" cy="0" r="19" fill="#FFFFFF" opacity="0.58" />
+            </g>
+          )}
+        </svg>
+      </div>
     </div>
   );
 }

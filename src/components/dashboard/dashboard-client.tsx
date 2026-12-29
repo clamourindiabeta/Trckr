@@ -378,7 +378,7 @@ export function DashboardClient({
             <h1
               aria-label={greeting}
               className={cn(
-                "font-heading text-3xl font-medium leading-[1.08] tracking-tight sm:text-4xl lg:text-5xl",
+                "font-heading text-[2.15rem] font-medium leading-[1.08] tracking-tight sm:text-5xl",
                 isNightScene || activeScene === "evening"
                   ? "text-[#EDF2EE]"
                   : "text-[#1F3029]",
@@ -386,11 +386,11 @@ export function DashboardClient({
             >
               {displayName ? (
                 <>
-                  <span className="block">{greetingSalutation},</span>
-                  <span className="block">{displayName}</span>
+                  <span className="block whitespace-nowrap">{greetingSalutation},</span>
+                  <span className="block truncate">{displayName}</span>
                 </>
               ) : (
-                greetingSalutation
+                <span className="whitespace-nowrap">{greetingSalutation}</span>
               )}
             </h1>
             {data.profile.word_of_year ? (
