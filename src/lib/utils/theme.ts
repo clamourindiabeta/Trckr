@@ -17,9 +17,9 @@ export function isThemeMode(value: unknown): value is ThemeMode {
   return value === "light" || value === "dark" || value === "system";
 }
 
-/** Normalizes any stored value strictly onto the 2-mode UI (`light` | `dark`). */
-export function normalizeThemeMode(value: unknown): StrictThemeMode {
-  if (value === "dark") return "dark";
+/** Application is locked strictly to Light mode regardless of stored/OS value. */
+export function normalizeThemeMode(_value: unknown): StrictThemeMode {
+  void _value;
   return "light";
 }
 
@@ -80,15 +80,14 @@ export function normalizeClimberStyle(value: unknown): ClimberStyle {
     : "drawn";
 }
 
-export function applyThemeToDocument(theme: ThemeMode): void {
+export function applyThemeToDocument(_theme?: ThemeMode): void {
+  void _theme;
   if (typeof document === "undefined") return;
-  const resolved: StrictThemeMode = theme === "dark" ? "dark" : "light";
-  document.documentElement.setAttribute("data-theme", resolved);
-  document.documentElement.classList.toggle("dark", resolved === "dark");
-  document.documentElement.style.backgroundColor =
-    resolved === "dark" ? "#17201C" : "";
+  document.documentElement.setAttribute("data-theme", "light");
+  document.documentElement.classList.remove("dark");
+  document.documentElement.style.backgroundColor = "";
   try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, resolved);
+    window.localStorage.setItem(THEME_STORAGE_KEY, "light");
   } catch {
     // Storage may be unavailable in restricted browsing contexts.
   }
@@ -122,6 +121,7 @@ export function applyReducedMotionToDocument(enabled: boolean): void {
 }
 
 /** Strict 2-mode toggle: Light <-> Dark. */
-export function nextThemeMode(current: ThemeMode): StrictThemeMode {
-  return current === "dark" ? "light" : "dark";
+export function nextThemeMode(_current: ThemeMode): StrictThemeMode {
+  void _current;
+  return "light";
 }

@@ -3,7 +3,7 @@ import { PageContainer } from "@/components/layout";
 import { SettingsClient } from "@/components/settings/settings-client";
 import { readVapidPublicKey } from "@/config/env";
 import { sanitizeContentTopics } from "@/lib/content/recommendations";
-import { getCurrentProfile } from "@/lib/data/profile";
+import { getCurrentProfile, getSignedAvatarUrl } from "@/lib/data/profile";
 import { parseStoredBodyStats } from "@/lib/health/nutrition-planner";
 import { parseStoredFolderLocks } from "@/lib/resources/folder-lock";
 
@@ -44,11 +44,14 @@ export default async function SettingsPage() {
     : 10;
   const initialFaceLockDefault = rawPrivacy.faceLockDefault !== false;
 
+  const avatarUrl = await getSignedAvatarUrl(profile.avatar_path);
+
   return (
     <PageContainer size="wide">
       <SettingsClient
         profile={profile}
         email={email}
+        initialAvatarUrl={avatarUrl}
         vapidPublicKey={vapidPublicKey}
         initialBodyStats={initialBodyStats}
         initialContentTopics={initialContentTopics}

@@ -397,3 +397,68 @@ export async function exportPlannerBackupAction(): Promise<
   }
   return { ok: true, json: JSON.stringify(data, null, 2) };
 }
+
+const AVATAR_PATH_PATTERN = /^([0-9a-f-]+)\/avatar-[0-9a-f-]+\.(jpg|jpeg|png|webp)$/i;
+
+export async function updateAvatarPathAction(
+  avatarPath: string | null,
+): Promise<{ ok: true; avatarUrl: string | null } | { ok: false; error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Your session expired. Please sign in again." };
+  }
+
+  let nextPath: string | null = null;
+  if (avatarPath !== null) {
+    const clean = avatarPath.trim();
+    const match = AVATAR_PATH_PATTERN.exec(clean);
+    if (!clean || clean.includes("..") || !match || match[1] !== user.id) {
+      return { ok: false, error: "Invalid profile photo path." };
+    }
+    nextPath = clean;
+  }
+
+  const { data: existing } = await supabase
+    .from("profiles")
+    .select("avatar_path")
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  const previousPath =
+    typeof existing?.avatar_path === "string" ? existing.avatar_path.trim() : null;
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({ avatar_path: nextPath })
+    .eq("user_id", user.id);
+
+  if (error) {
+    return { ok: false, error: mapProfileDbError(error.message) };
+  }
+
+  // Clean up previous avatar object inside the user's own planner folder.
+  if (
+    previousPath &&
+    previousPath !== nextPath &&
+    previousPath.startsWith(`${user.id}/`)
+  ) {
+    await supabase.storage.from("planner").remove([previousPath]).catch(() => {});
+  }
+
+  let avatarUrl: string | null = null;
+  if (nextPath) {
+    const { data: signed } = await supabase.storage
+      .from("planner")
+      .createSignedUrl(nextPath, 60 * 60);
+    avatarUrl = signed?.signedUrl ?? null;
+  }
+
+  revalidatePath("/", "layout");
+  revalidatePath("/settings");
+  revalidatePath("/dashboard");
+  return { ok: true, avatarUrl };
+}

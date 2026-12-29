@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/layout/app-shell";
-import { getCurrentProfile } from "@/lib/data/profile";
+import { getCurrentProfile, getSignedAvatarUrl } from "@/lib/data/profile";
 import { createClient } from "@/lib/data/supabase/server";
 import { getToday, parseCalendarDate } from "@/lib/dates";
 import type { BirthdayCalendarEventInput } from "@/lib/dates/celebrations";
@@ -57,7 +57,7 @@ export default async function DashboardLayout({
   const timeZone = profile.timezone || "UTC";
   const supabase = await createClient();
 
-  const [todayRes, bdayRes] = await Promise.all([
+  const [todayRes, bdayRes, avatarUrl] = await Promise.all([
     supabase.rpc("my_today"),
     supabase
       .from("calendar_events")
@@ -66,6 +66,7 @@ export default async function DashboardLayout({
       .is("deleted_at", null)
       .ilike("title", "%birthday%")
       .limit(50),
+    getSignedAvatarUrl(profile.avatar_path),
   ]);
 
   const todayStr =
@@ -89,6 +90,7 @@ export default async function DashboardLayout({
     <AppShell
       profile={profile}
       email={email}
+      avatarUrl={avatarUrl}
       todayStr={todayStr}
       birthdayEvents={birthdayEvents}
     >

@@ -90,7 +90,7 @@ export async function getResourcesPageData(params: {
       .order("name", { ascending: true }),
     supabase
       .from("resource_files")
-      .select("folder_id")
+      .select("folder_id,size_bytes")
       .eq("user_id", userId)
       .is("deleted_at", null),
     supabase
@@ -123,20 +123,44 @@ export async function getResourcesPageData(params: {
     }
   }
 
+  // Compute active (non-deleted) bytes directly so soft-deleted files in Trash
+  // never keep the folder storage meter inflated after refresh.
+  let activeBytesFromRows = 0;
+  const itemCountsByFolder: Record<string, number> = {};
+  if (!allFileFolderRefsRes.error && allFileFolderRefsRes.data) {
+    for (const row of allFileFolderRefsRes.data as unknown as Array<{
+      folder_id: string | null;
+      size_bytes?: number | string | null;
+    }>) {
+      activeBytesFromRows += Math.max(0, Number(row.size_bytes ?? 0) || 0);
+      if (!row.folder_id) continue;
+      itemCountsByFolder[row.folder_id] = (itemCountsByFolder[row.folder_id] ?? 0) + 1;
+    }
+  }
+
   let usage: ResourceUsage | null = null;
   if (!usageRes.error && usageRes.data) {
     const row = Array.isArray(usageRes.data) ? usageRes.data[0] : usageRes.data;
     if (row && typeof row === "object") {
       const r = row as Record<string, unknown>;
       const quota = Number(r.quota_bytes ?? 0) || DEFAULT_DISPLAY_QUOTA_BYTES;
-      const used = Number(r.used_bytes ?? 0);
+      const trash = Math.max(0, Number(r.trash_bytes ?? 0));
+      const rpcUsed = Math.max(0, Number(r.used_bytes ?? 0) - trash);
+      const used = !allFileFolderRefsRes.error ? activeBytesFromRows : rpcUsed;
       usage = {
         used_bytes: used,
-        trash_bytes: Number(r.trash_bytes ?? 0),
+        trash_bytes: trash,
         quota_bytes: quota,
         available_bytes: Math.max(0, quota - used),
       };
     }
+  } else if (!allFileFolderRefsRes.error) {
+    usage = {
+      used_bytes: activeBytesFromRows,
+      trash_bytes: 0,
+      quota_bytes: DEFAULT_DISPLAY_QUOTA_BYTES,
+      available_bytes: Math.max(0, DEFAULT_DISPLAY_QUOTA_BYTES - activeBytesFromRows),
+    };
   }
 
   const breadcrumbs =
@@ -146,14 +170,6 @@ export async function getResourcesPageData(params: {
 
   const allFolders = (allFoldersRes.data as unknown as ResourceFolder[]) ?? [];
   const allLockedFolderIds = collectLockedFolderIds(allFolders, directlyLockedIds);
-
-  const itemCountsByFolder: Record<string, number> = {};
-  if (!allFileFolderRefsRes.error && allFileFolderRefsRes.data) {
-    for (const row of allFileFolderRefsRes.data as unknown as Array<{ folder_id: string | null }>) {
-      if (!row.folder_id) continue;
-      itemCountsByFolder[row.folder_id] = (itemCountsByFolder[row.folder_id] ?? 0) + 1;
-    }
-  }
 
   let folders: ResourceFolder[] = [];
   if (!searchQuery && (view === "all" || view === "folders" || view === "trash")) {

@@ -1,6 +1,7 @@
 "use server";
 
 import { createHash } from "node:crypto";
+import { createClient as createSupabaseAdminClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/data/supabase/server";
 import { isValidUuid } from "@/lib/validations/habit";
@@ -233,7 +234,86 @@ export async function prepareResourceUploadAction(input: {
   return { ok: true, file: started as unknown as ResourceFile };
 }
 
-/** Saves optional tags/description after direct browser Storage upload completes. */
+/**
+ * Server-only finalizer calling the sanctioned `public.finish_resource_upload`
+ * RPC with `service_role` after computing the real SHA-256 of the uploaded bytes
+ * in the private `resources` bucket (per docs/schema.sql lines 965–995).
+ */
+async function verifyAndFinalizeResourceFile(
+  userId: string,
+  fileId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+
+  if (!supabaseUrl || !serviceRoleKey) {
+    return {
+      ok: false,
+      error:
+        "Upload saved, but finalizing verification requires SUPABASE_SERVICE_ROLE_KEY in your server environment.",
+    };
+  }
+
+  const admin = createSupabaseAdminClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data: fileRow, error: rowErr } = await admin
+    .from("resource_files")
+    .select("id,user_id,status,storage_path")
+    .eq("id", fileId)
+    .eq("user_id", userId)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (rowErr || !fileRow) {
+    console.error("Resource verify error (lookup):", rowErr);
+    return {
+      ok: false,
+      error: rowErr?.message || "Uploaded file record was not found.",
+    };
+  }
+
+  if (fileRow.status === "ready") {
+    return { ok: true };
+  }
+
+  // Compute authoritative SHA-256 from stored bytes (matches finish_resource_upload contract).
+  const { data: blob, error: dlErr } = await admin.storage
+    .from("resources")
+    .download(fileRow.storage_path);
+
+  if (dlErr || !blob) {
+    console.error("Resource verify error (download):", dlErr);
+    return {
+      ok: false,
+      error:
+        dlErr?.message ||
+        "Uploaded file bytes were not found in Storage. Please upload again.",
+    };
+  }
+
+  const bytes = Buffer.from(await blob.arrayBuffer());
+  const computedSha256 = createHash("sha256").update(bytes).digest("hex");
+
+  const { error: finishErr } = await admin.rpc("finish_resource_upload", {
+    p_user: userId,
+    p_id: fileId,
+    p_sha256: computedSha256,
+  });
+
+  if (finishErr) {
+    console.error("Resource verify error (finish_resource_upload):", finishErr);
+    return {
+      ok: false,
+      error: finishErr.message || mapResourceDbError(finishErr),
+    };
+  }
+
+  return { ok: true };
+}
+
+/** Saves optional tags/description and verifies `pending` -> `ready` immediately. */
 export async function finalizeResourceMetadataAction(input: {
   fileId: string;
   tags: string;
@@ -265,6 +345,12 @@ export async function finalizeResourceMetadataAction(input: {
       logResourceError("finalizeResourceMetadataAction failed", error);
       return { ok: false, error: mapResourceDbError(error) };
     }
+  }
+
+  const verified = await verifyAndFinalizeResourceFile(user.id, input.fileId);
+  if (!verified.ok) {
+    revalidatePath("/resources");
+    return verified;
   }
 
   revalidatePath("/resources");
@@ -636,6 +722,56 @@ export async function trashResourceFileAction(
   return { ok: true };
 }
 
+/**
+ * Permanently deletes a trashed resource row via `purge_resource` and immediately
+ * removes its object blob from the private `resources` Storage bucket so quota frees up.
+ */
+export async function permanentlyDeleteResourceFileAction(
+  fileId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isValidUuid(fileId)) return { ok: false, error: "File not found." };
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Please sign in again." };
+
+  const { data: row } = await supabase
+    .from("resource_files")
+    .select("storage_path")
+    .eq("id", fileId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  const { error } = await supabase.rpc("purge_resource", {
+    p_kind: "file",
+    p_id: fileId,
+  });
+
+  if (error) {
+    console.error("Resource permanent delete error:", error);
+    return { ok: false, error: error.message || mapResourceDbError(error.message) };
+  }
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+  if (row?.storage_path && supabaseUrl && serviceRoleKey) {
+    const admin = createSupabaseAdminClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { error: rmErr } = await admin.storage
+      .from("resources")
+      .remove([row.storage_path]);
+    if (rmErr) {
+      console.error("Resource storage remove error:", rmErr);
+    }
+  }
+
+  revalidatePath("/resources");
+  return { ok: true };
+}
+
 export async function restoreResourceFileAction(
   fileId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -694,10 +830,15 @@ export async function getResourceSignedUrlAction(
   }
 
   if (file.status !== "ready") {
-    return {
-      ok: false,
-      error: "This file is still finishing upload verification.",
-    };
+    // Self-heal existing stuck `pending` files on click by running server-side verification now.
+    const verified = await verifyAndFinalizeResourceFile(user.id, file.id);
+    if (!verified.ok) {
+      return {
+        ok: false,
+        error: verified.error,
+      };
+    }
+    revalidatePath("/resources");
   }
 
   const forceDownload = mustForceDownload(file.extension, file.mime_type);
@@ -708,9 +849,10 @@ export async function getResourceSignedUrlAction(
     });
 
   if (signError || !signed?.signedUrl) {
+    console.error("Resource signed URL error:", signError);
     return {
       ok: false,
-      error: "Could not open this file right now.",
+      error: signError?.message || "Could not open this file right now.",
     };
   }
 

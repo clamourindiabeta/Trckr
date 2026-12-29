@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { TimezonePicker } from "@/components/onboarding/timezone-picker";
+import { AvatarUploader } from "@/components/settings/avatar-uploader";
 import { NotificationPreferencesPanel } from "@/components/settings/notification-preferences-panel";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -55,6 +56,7 @@ import type { UserProfile } from "@/types/profile";
 export interface SettingsClientProps {
   profile: UserProfile;
   email: string | null;
+  initialAvatarUrl: string | null;
   vapidPublicKey: string | null;
   initialBodyStats: BodyStatsProfile;
   initialContentTopics: string[];
@@ -156,6 +158,7 @@ function formatTimeInput(value: string | null): string {
 export function SettingsClient({
   profile,
   email,
+  initialAvatarUrl,
   vapidPublicKey,
   initialBodyStats,
   initialContentTopics,
@@ -508,17 +511,19 @@ export function SettingsClient({
             </div>
 
             <div className="flex flex-col gap-4 tablet:flex-row tablet:items-center tablet:justify-between">
-              <div className="flex items-center gap-4">
-                <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-sage-soft font-heading text-lg font-semibold text-sage-deep">
-                  {getInitials(displayName, email)}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate font-heading text-lg font-medium text-ink">
-                    {displayName || "TRCKR Member"}
-                  </p>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <AvatarUploader
+                  userId={profile.user_id}
+                  initialAvatarUrl={initialAvatarUrl}
+                  initialAvatarPath={profile.avatar_path}
+                  initials={getInitials(displayName, email)}
+                  displayName={displayName}
+                  onNotify={({ message, tone }) => show({ message, tone })}
+                />
+                <div className="flex flex-wrap items-center gap-2 pl-20">
                   <p className="truncate text-xs text-muted">{email ?? "Signed in"}</p>
                   {wordOfYear ? (
-                    <span className="mt-1 inline-flex rounded-full bg-paper px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sage-deep">
+                    <span className="inline-flex rounded-full bg-paper px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-sage-deep">
                       Word of year: {wordOfYear}
                     </span>
                   ) : null}

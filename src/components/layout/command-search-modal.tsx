@@ -14,7 +14,6 @@ import { cn } from "@/lib/utils/cn";
 export interface CommandSearchModalProps {
   open: boolean;
   onClose: () => void;
-  onToggleTheme: () => void;
 }
 
 interface CommandEntry {
@@ -27,7 +26,6 @@ interface CommandEntry {
 export function CommandSearchModal({
   open,
   onClose,
-  onToggleTheme,
 }: CommandSearchModalProps) {
   const router = useRouter();
   const { openQuickAdd } = useQuickAdd();
@@ -104,15 +102,6 @@ export function CommandSearchModal({
         },
       },
       {
-        id: "act-theme",
-        label: "Toggle Light / Dark theme",
-        group: "Action",
-        run: () => {
-          onClose();
-          onToggleTheme();
-        },
-      },
-      {
         id: "act-palettes",
         label: "Change colour palette",
         group: "Action",
@@ -148,7 +137,7 @@ export function CommandSearchModal({
       : pages;
 
     return [...liveItems, ...filteredActions, ...filteredPages].slice(0, 14);
-  }, [query, hits, onClose, router, openQuickAdd, onToggleTheme]);
+  }, [query, hits, onClose, router, openQuickAdd]);
 
   if (!open) return null;
 

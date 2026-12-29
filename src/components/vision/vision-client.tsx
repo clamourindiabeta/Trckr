@@ -61,7 +61,6 @@ export function VisionClient({ data }: VisionClientProps) {
   const [moodPreset, setMoodPreset] = useState<VisionMoodPresetId>(data.prefs.moodPreset);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const [moodMenuOpen, setMoodMenuOpen] = useState(false);
-  const [isDarkTheme, setIsDarkTheme] = useState(false);
 
   const [canvasSize, setCanvasSize] = useState({ width: 1080, height: 680 });
   const [posOverrides, setPosOverrides] = useState<Record<string, LayoutBox>>({});
@@ -89,24 +88,6 @@ export function VisionClient({ data }: VisionClientProps) {
     rotation: number;
     moved: boolean;
   } | null>(null);
-
-  // Track dark mode root class/data attribute safely on client
-  useEffect(() => {
-    const syncTheme = () => {
-      const root = document.documentElement;
-      const dark =
-        root.classList.contains("dark") ||
-        root.getAttribute("data-theme") === "dark";
-      setIsDarkTheme(dark);
-    };
-    syncTheme();
-    const observer = new MutationObserver(syncTheme);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "data-theme"],
-    });
-    return () => observer.disconnect();
-  }, []);
 
   // Measure canvas size for responsive auto-arrange & drag clamping
   useEffect(() => {
@@ -174,8 +155,8 @@ export function VisionClient({ data }: VisionClientProps) {
   };
 
   const activeMood = getMoodPreset(moodPreset);
-  const canvasBackground = isDarkTheme ? activeMood.darkBg : activeMood.lightBg;
-  const isDarkCanvas = isDarkTheme || Boolean(activeMood.isDarkCanvas);
+  const canvasBackground = activeMood.lightBg;
+  const isDarkCanvas = Boolean(activeMood.isDarkCanvas);
   const activeLayoutMeta =
     VISION_LAYOUT_MODES.find((m) => m.id === layoutMode) ?? VISION_LAYOUT_MODES[0]!;
   const isCompactStack = canvasSize.width < 640 || layoutMode === "masonry";

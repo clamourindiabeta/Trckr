@@ -3,6 +3,7 @@ import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { PageContainer } from "@/components/layout";
 import { getDashboardData } from "@/lib/data/dashboard";
 import { getDashboardVitalsData } from "@/lib/data/dashboard-vitals";
+import { getSignedAvatarUrl } from "@/lib/data/profile";
 import {
   buildContributionHeatmap,
   getProgressHeatmapData,
@@ -35,9 +36,10 @@ export default async function DashboardPage() {
   const greetingHour = getHourInTimeZone(timeZone, now);
   const initialDateTimeLabel = formatUpperDateTime(timeZone, now);
 
-  const [fetchedHeatmap, vitals] = await Promise.all([
+  const [fetchedHeatmap, vitals, avatarUrl] = await Promise.all([
     getProgressHeatmapData(result.data.today),
     getDashboardVitalsData(result.data.today),
+    getSignedAvatarUrl(result.data.profile.avatar_path),
   ]);
 
   // Always render the 52×7 Activity Matrix on /dashboard (clean Level-0 grid for 0 logs).
@@ -49,6 +51,7 @@ export default async function DashboardPage() {
       data={result.data}
       greetingHour={greetingHour}
       initialDateTimeLabel={initialDateTimeLabel}
+      avatarUrl={avatarUrl}
       heatmap={heatmap}
       vitals={vitals}
     />

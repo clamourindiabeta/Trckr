@@ -4,7 +4,7 @@ import { readSupabasePublicEnv } from "@/config/env";
 
 const GUEST_ONLY_PATHS = new Set(["/sign-in", "/login", "/sign-up", "/forgot-password"]);
 
-const PUBLIC_PATHS = new Set(["/status", "/auth/callback"]);
+const PUBLIC_PATHS = new Set(["/auth/callback"]);
 
 const PROTECTED_PREFIXES = [
   "/dashboard",

@@ -176,9 +176,32 @@ export function LoginCard({
           <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/55">
             2027 · PRODUCTIVE
           </span>
-          <h1 className="font-heading text-[40px] font-medium leading-[0.98] tracking-[-0.03em] text-white">
-            trckr
-          </h1>
+          <div className="inline-flex items-center gap-3">
+            <span
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] bg-gradient-to-br from-[#5F8D6E] to-[#3E624D] shadow-[0_6px_18px_rgba(0,0,0,0.35)] ring-1 ring-inset ring-white/20"
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 64 64" fill="none" className="h-7 w-7">
+                <path
+                  d="M32 47V30"
+                  stroke="#FFFFFF"
+                  strokeWidth="4.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M32 32C23.5 32 18 26.8 18 18.8C26 18.8 32 24 32 32Z"
+                  fill="#FFFFFF"
+                />
+                <path
+                  d="M32 27.5C39.2 27.5 44.5 22.8 44.5 15.8C37.5 15.8 32 20.5 32 27.5Z"
+                  fill="#E8F3EB"
+                />
+              </svg>
+            </span>
+            <h1 className="font-heading text-[40px] font-medium leading-[0.98] tracking-[-0.03em] text-white">
+              trckr
+            </h1>
+          </div>
           <p className="mt-0.5 text-sm leading-relaxed text-white/65">
             Sign in to your workspace
           </p>

@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { useState } from "react";
 import { formatMonthYearTitle, stepCalendarDate } from "@/lib/calendar/helpers";
 import {
@@ -94,6 +94,7 @@ export function SeasonalCalendarBanner({
   onToggleFestivals,
   onChangeFestivalFilter,
 }: SeasonalCalendarBannerProps) {
+  const prefersReduced = useReducedMotion();
   const autoSeason = getSeasonForMonth(month);
   const [seasonOverride, setSeasonOverride] = useState<SeasonId | null>(null);
   const [particlesEnabled, setParticlesEnabled] = useState(true);
@@ -105,84 +106,100 @@ export function SeasonalCalendarBanner({
   return (
     <section
       aria-label="Calendar seasonal header"
-      className="relative flex min-h-[215px] flex-col justify-between gap-5 overflow-hidden rounded-[24px] border border-[var(--divider)] p-4 text-white shadow-[var(--shadow-2)] transition-all duration-500 tablet:p-5"
+      className="relative flex min-h-[240px] flex-col justify-between overflow-hidden rounded-[24px] border border-white/20 p-6 text-white shadow-[var(--shadow-2)] transition-all duration-500 dark:border-white/12 tablet:min-h-[270px] tablet:p-8"
       style={{ background: meta.lightGradient }}
     >
       {/* Layer 0: Seasonal SVG backdrop */}
       <SeasonalBackdropSvg season={activeSeason} />
 
-      {/* Layer 1: Lightweight particle canvas */}
+      {/* Layer 1: Lightweight animated particle canvas */}
       <SeasonalSceneCanvas season={activeSeason} active={particlesEnabled} />
 
-      {/* Dark mode subtle contrast veil */}
+      {/* Layer 2: Subtle vertical gradient scrim keeping moon, peaks & snow vivid */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-black/0 dark:bg-black/28"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0F1722]/75 via-[#0F1722]/25 to-[#0F1722]/40"
       />
 
-      {/* TOP ROW */}
-      <div className="relative z-10 flex flex-col gap-3 laptop:flex-row laptop:items-center laptop:justify-between">
-        {/* Top Left: Month navigation pill */}
-        <div className="flex flex-wrap items-center gap-1.5 rounded-full border border-white/25 bg-black/25 p-1.5 shadow-sm backdrop-blur-md">
-          <button
-            type="button"
-            aria-label="Previous"
-            onClick={() => onNavigate(stepCalendarDate(anchorDate, view, -1))}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:bg-white/15 cursor-pointer"
-          >
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-              <path d="M12.5 5L7.5 10L12.5 15" />
-            </svg>
-          </button>
+      {/* TOP ROW — Bare Fraunces title + airy controls left; View switcher + Add event right */}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Previous"
+              onClick={() => onNavigate(stepCalendarDate(anchorDate, view, -1))}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white backdrop-blur-md transition hover:bg-white/20 cursor-pointer"
+            >
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                <path d="M12.5 5L7.5 10L12.5 15" />
+              </svg>
+            </button>
 
-          <h1 className="px-2 font-heading text-lg font-medium tracking-tight text-white tablet:text-2xl">
-            {formatMonthYearTitle(year, month)}
-          </h1>
+            <h1 className="px-2 font-heading text-2xl font-medium tracking-tight text-white drop-shadow-sm tablet:text-[32px]">
+              {formatMonthYearTitle(year, month)}
+            </h1>
 
-          <button
-            type="button"
-            aria-label="Next"
-            onClick={() => onNavigate(stepCalendarDate(anchorDate, view, 1))}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:bg-white/15 cursor-pointer"
-          >
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-              <path d="M7.5 5L12.5 10L7.5 15" />
-            </svg>
-          </button>
+            <button
+              type="button"
+              aria-label="Next"
+              onClick={() => onNavigate(stepCalendarDate(anchorDate, view, 1))}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white backdrop-blur-md transition hover:bg-white/20 cursor-pointer"
+            >
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                <path d="M7.5 5L12.5 10L7.5 15" />
+              </svg>
+            </button>
+          </div>
 
           <button
             type="button"
             onClick={() => onNavigate(today)}
-            className="min-h-[38px] rounded-full bg-white/18 px-3.5 text-xs font-semibold text-white transition hover:bg-white/28 cursor-pointer"
+            className="inline-flex h-9 items-center rounded-full border border-white/15 bg-white/[0.08] px-3.5 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/20 cursor-pointer"
           >
             Today
           </button>
 
-          <select
-            aria-label="Jump to year"
-            value={year}
-            onChange={(e) => {
-              const yr = Number(e.target.value);
-              const mm = String(month).padStart(2, "0");
-              onNavigate(`${yr}-${mm}-01` as CalendarDate);
-            }}
-            className="min-h-[38px] rounded-full border border-white/20 bg-white/15 px-3 text-xs font-semibold text-white outline-none backdrop-blur-sm cursor-pointer [&>option]:text-[#24362F]"
-          >
-            {!YEAR_OPTIONS.includes(year) ? <option value={year}>{year}</option> : null}
-            {YEAR_OPTIONS.map((yr) => (
-              <option key={yr} value={yr}>
-                {yr}
-              </option>
-            ))}
-          </select>
+          {/* Year select with generous right padding so chevron never touches the border */}
+          <div className="relative inline-flex items-center">
+            <select
+              aria-label="Jump to year"
+              value={year}
+              onChange={(e) => {
+                const yr = Number(e.target.value);
+                const mm = String(month).padStart(2, "0");
+                onNavigate(`${yr}-${mm}-01` as CalendarDate);
+              }}
+              className="h-9 appearance-none rounded-full border border-white/15 bg-white/[0.08] pl-3.5 pr-8 tabular-nums text-xs font-semibold text-white outline-none backdrop-blur-md transition hover:bg-white/20 cursor-pointer [&>option]:text-[#17201C]"
+            >
+              {!YEAR_OPTIONS.includes(year) ? <option value={year}>{year}</option> : null}
+              {YEAR_OPTIONS.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-white/85"
+            >
+              <path d="M4.5 6.5L8 10l3.5-3.5" />
+            </svg>
+          </div>
         </div>
 
-        {/* Top Right: View Switcher + Add Event */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Right: View Switcher + Add Event */}
+        <div className="flex flex-wrap items-center gap-2.5">
           <div
             role="tablist"
             aria-label="Calendar view"
-            className="inline-flex items-center gap-0.5 rounded-full border border-white/25 bg-black/25 p-1 backdrop-blur-md"
+            className="inline-flex items-center gap-0.5 rounded-full border border-white/15 bg-white/[0.08] p-1 backdrop-blur-md"
           >
             {VIEW_TABS.map((tab) => {
               const active = view === tab.id;
@@ -194,14 +211,18 @@ export function SeasonalCalendarBanner({
                   aria-selected={active}
                   onClick={() => onNavigate(selectedDate, tab.id)}
                   className={cn(
-                    "relative min-h-[38px] rounded-full px-3 text-xs font-semibold transition cursor-pointer",
+                    "relative min-h-[32px] rounded-full px-3 text-xs font-semibold transition cursor-pointer",
                     active ? "text-[#17201C]" : "text-white/85 hover:text-white",
                   )}
                 >
                   {active ? (
                     <motion.span
                       layoutId="calendar-view-active-pill"
-                      transition={{ type: "spring", stiffness: 360, damping: 30 }}
+                      transition={
+                        prefersReduced
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 360, damping: 30 }
+                      }
                       className="absolute inset-0 rounded-full bg-white shadow-sm"
                     />
                   ) : null}
@@ -214,7 +235,7 @@ export function SeasonalCalendarBanner({
           <button
             type="button"
             onClick={() => onAddEvent(selectedDate)}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-md transition active:scale-[0.97] hover:opacity-95 cursor-pointer"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-md transition hover:brightness-110 active:scale-[0.97] cursor-pointer"
           >
             <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" className="h-3.5 w-3.5">
               <path d="M10 4.5v11M4.5 10h11" />
@@ -224,15 +245,17 @@ export function SeasonalCalendarBanner({
         </div>
       </div>
 
-      {/* LOWER ROW */}
-      <div className="relative z-10 flex flex-col gap-3 laptop:flex-row laptop:items-end laptop:justify-between">
-        {/* Lower Left: Season live status + Festival filters */}
-        <div className="flex flex-col items-start gap-2">
+      {/* MIDDLE OPEN BREATHING SPACE — Let winter peaks, moon & snow shine through */}
+      <div className="min-h-[48px] flex-1 tablet:min-h-[68px]" aria-hidden="true" />
+
+      {/* BOTTOM CLUSTER — Subtle status line directly above the clean frosted docks */}
+      <div className="relative z-10 flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-white/85">
           <button
             type="button"
             aria-pressed={particlesEnabled}
             onClick={() => setParticlesEnabled((v) => !v)}
-            className="inline-flex min-h-[34px] items-center gap-2 rounded-full border border-white/25 bg-black/28 px-3.5 text-[11px] font-semibold text-white/95 backdrop-blur-md transition hover:bg-black/38 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-white/85 transition hover:bg-white/10 hover:text-white cursor-pointer"
           >
             <SeasonIcon id={activeSeason} />
             <span>
@@ -240,21 +263,38 @@ export function SeasonalCalendarBanner({
             </span>
           </button>
 
-          <div className="flex max-w-full items-center gap-1.5 overflow-x-auto rounded-full border border-white/25 bg-black/25 p-1 backdrop-blur-md scrollbar-none">
+          {upcoming ? (
+            <button
+              type="button"
+              onClick={() => onNavigate(upcoming.date, "day")}
+              className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-white/85 transition hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                <path d="M10 3a4.5 4.5 0 0 0-4.5 4.5c0 4.2-1.8 5.5-1.8 5.5h12.6s-1.8-1.3-1.8-5.5A4.5 4.5 0 0 0 10 3Z" />
+                <path d="M8.5 16a1.7 1.7 0 0 0 3 0" />
+              </svg>
+              <span>Upcoming: {upcoming.label}</span>
+            </button>
+          ) : null}
+        </div>
+
+        {/* BOTTOM ROW — Airy single-line Festivals bar left; Season switcher right */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-white/15 bg-white/10 p-1 backdrop-blur-md scrollbar-none">
             <button
               type="button"
               aria-pressed={showFestivals}
               onClick={onToggleFestivals}
               className={cn(
-                "inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition cursor-pointer",
+                "inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition cursor-pointer",
                 showFestivals
-                  ? "bg-white text-[#17201C]"
-                  : "text-white/85 hover:bg-white/15",
+                  ? "bg-white text-[#17201C] shadow-xs"
+                  : "text-white/85 hover:bg-white/15 hover:text-white",
               )}
             >
               <span
                 className={cn(
-                  "h-2 w-2 rounded-full",
+                  "h-1.5 w-1.5 rounded-full",
                   showFestivals ? "bg-[#D9822B]" : "bg-white/40",
                 )}
                 aria-hidden="true"
@@ -276,9 +316,9 @@ export function SeasonalCalendarBanner({
                     aria-pressed={festivalFilter === opt.id}
                     onClick={() => onChangeFestivalFilter(opt.id)}
                     className={cn(
-                      "min-h-[36px] shrink-0 rounded-full px-3 text-[11px] font-semibold transition cursor-pointer",
+                      "min-h-[32px] shrink-0 rounded-full px-3 text-[11px] font-semibold transition cursor-pointer",
                       festivalFilter === opt.id
-                        ? "bg-white/25 text-white"
+                        ? "bg-white/22 text-white"
                         : "text-white/75 hover:bg-white/12 hover:text-white",
                     )}
                   >
@@ -290,34 +330,17 @@ export function SeasonalCalendarBanner({
             {meta.highlights.map((hl) => (
               <span
                 key={hl}
-                className="hidden shrink-0 rounded-full border border-white/20 bg-white/12 px-2.5 py-1 text-[10px] font-medium text-white/90 tablet:inline-flex"
+                className="hidden shrink-0 px-2.5 text-[11px] font-medium text-white/80 tablet:inline-flex"
               >
                 {hl}
               </span>
             ))}
           </div>
-        </div>
-
-        {/* Lower Right: Season override pills + Upcoming callout */}
-        <div className="flex flex-col items-start gap-2 laptop:items-end">
-          {upcoming ? (
-            <button
-              type="button"
-              onClick={() => onNavigate(upcoming.date, "day")}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/25 bg-black/28 px-3.5 text-[11px] font-semibold text-white/95 backdrop-blur-md transition hover:bg-black/38 cursor-pointer"
-            >
-              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
-                <path d="M10 3a4.5 4.5 0 0 0-4.5 4.5c0 4.2-1.8 5.5-1.8 5.5h12.6s-1.8-1.3-1.8-5.5A4.5 4.5 0 0 0 10 3Z" />
-                <path d="M8.5 16a1.7 1.7 0 0 0 3 0" />
-              </svg>
-              <span>Upcoming: {upcoming.label}</span>
-            </button>
-          ) : null}
 
           <div
             role="group"
             aria-label="Preview season backdrop"
-            className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-white/25 bg-black/25 p-1 backdrop-blur-md scrollbar-none"
+            className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-white/15 bg-white/10 p-1 backdrop-blur-md scrollbar-none"
           >
             {SEASON_ORDER.map((id) => {
               const s = SEASON_META[id];
@@ -331,7 +354,7 @@ export function SeasonalCalendarBanner({
                     setSeasonOverride(id === autoSeason ? null : id)
                   }
                   className={cn(
-                    "inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition cursor-pointer",
+                    "inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition cursor-pointer",
                     active
                       ? "bg-white text-[#17201C] shadow-xs"
                       : "text-white/85 hover:bg-white/15 hover:text-white",

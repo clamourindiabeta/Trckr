@@ -396,6 +396,7 @@ export function UploadResourceModal({
 
         const savedWithKind: ResourceFileWithKind = {
           ...record,
+          status: "ready",
           size_bytes: Number(record.size_bytes),
           tags: tags
             .split(",")

@@ -7,30 +7,26 @@ import { Avatar } from "@/components/ui/avatar";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useQuickAdd } from "@/components/quick-add/quick-add-context";
 import { ALL_NAV_ITEMS, getPageTitle, isNavActive } from "@/config/navigation";
-import type { ThemeMode } from "@/config/tokens";
 import { signOutAction } from "@/lib/data/auth-actions";
-import { saveOnboardingDraftAction } from "@/lib/data/profile-actions";
 import { cn } from "@/lib/utils/cn";
-import { applyThemeToDocument, nextThemeMode } from "@/lib/utils/theme";
 import { CommandSearchModal } from "./command-search-modal";
 
 export interface AppHeaderProps {
   displayName: string | null;
   email: string | null;
+  avatarUrl?: string | null;
   timezone: string;
-  initialTheme: ThemeMode;
 }
 
 export function AppHeader({
   displayName,
   email,
+  avatarUrl = null,
   timezone,
-  initialTheme,
 }: AppHeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { openQuickAdd } = useQuickAdd();
-  const [theme, setTheme] = useState<ThemeMode>(initialTheme);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchKey, setSearchKey] = useState(0);
 
@@ -75,25 +71,6 @@ export function AppHeader({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-
-  const handleToggleTheme = async () => {
-    const previous = theme;
-    const next = nextThemeMode(theme);
-    setTheme(next);
-    applyThemeToDocument(next);
-    try {
-      const res = await saveOnboardingDraftAction({ theme: next });
-      if (!res.ok) {
-        setTheme(previous);
-        applyThemeToDocument(previous);
-        return;
-      }
-      router.refresh();
-    } catch {
-      setTheme(previous);
-      applyThemeToDocument(previous);
-    }
-  };
 
   return (
     <>
@@ -191,27 +168,6 @@ export function AppHeader({
             <span>Quick add</span>
           </button>
 
-          {/* Theme toggle button */}
-          <button
-            type="button"
-            aria-label={
-              theme === "dark" ? "Switch to Light theme" : "Switch to Dark theme"
-            }
-            onClick={() => void handleToggleTheme()}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--ink)] transition hover:bg-[var(--divider)]/40 active:scale-[0.97] cursor-pointer"
-          >
-            {theme === "dark" ? (
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
-              </svg>
-            ) : (
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            )}
-          </button>
-
           {/* Notifications bell */}
           <Link
             href="/settings#settings-notifications"
@@ -239,7 +195,7 @@ export function AppHeader({
                 {...props}
               >
                 <span className="rounded-full ring-2 ring-[var(--accent-secondary)]/50">
-                  <Avatar name={displayName ?? email} size="sm" />
+                  <Avatar name={displayName ?? email} src={avatarUrl} size="sm" />
                 </span>
                 <span className="hidden max-w-[110px] truncate text-xs font-semibold text-[var(--ink)] dark:text-white/90 laptop:inline">
                   {displayName ?? "Account"}
@@ -254,7 +210,7 @@ export function AppHeader({
               },
               {
                 id: "palette",
-                label: "Palette & theme",
+                label: "Colour palette",
                 onSelect: () => router.push("/settings#settings-appearance"),
               },
               {
@@ -274,7 +230,6 @@ export function AppHeader({
         key={searchKey}
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
-        onToggleTheme={() => void handleToggleTheme()}
       />
     </>
   );

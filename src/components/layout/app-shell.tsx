@@ -14,6 +14,7 @@ import { ThemeSync } from "./theme-sync";
 export interface AppShellProps {
   profile: UserProfile;
   email: string | null;
+  avatarUrl?: string | null;
   todayStr?: CalendarDate;
   birthdayEvents?: BirthdayCalendarEventInput[];
   children: ReactNode;
@@ -22,6 +23,7 @@ export interface AppShellProps {
 export function AppShell({
   profile,
   email,
+  avatarUrl = null,
   todayStr,
   birthdayEvents = [],
   children,
@@ -49,7 +51,7 @@ export function AppShell({
         style={{ background: "var(--canvas-gradient)" }}
       >
         <ThemeSync
-          theme={profile.theme}
+          theme="light"
           palette={palette}
           reducedMotion={profile.reduced_motion}
         />
@@ -61,8 +63,8 @@ export function AppShell({
           <AppHeader
             displayName={profile.display_name}
             email={email}
+            avatarUrl={avatarUrl}
             timezone={profile.timezone}
-            initialTheme={profile.theme}
           />
           <main className="min-w-0 flex-1 pb-24 tablet:pb-10">{children}</main>
         </div>

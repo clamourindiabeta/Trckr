@@ -40,3 +40,23 @@ export async function getCurrentProfile(): Promise<{
     error: null,
   };
 }
+
+/** Resolves a short-lived signed URL for a private `planner` bucket avatar path. */
+export async function getSignedAvatarUrl(
+  avatarPath: string | null | undefined,
+): Promise<string | null> {
+  if (!avatarPath || typeof avatarPath !== "string") return null;
+  const trimmed = avatarPath.trim();
+  if (!trimmed) return null;
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.storage
+    .from("planner")
+    .createSignedUrl(trimmed, 60 * 60);
+
+  if (error || !data?.signedUrl) {
+    return null;
+  }
+  return data.signedUrl;
+}
