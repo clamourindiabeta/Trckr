@@ -4,14 +4,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
-import { Dialog } from "@/components/ui/dialog";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useQuickAdd } from "@/components/quick-add/quick-add-context";
 import { ALL_NAV_ITEMS, getPageTitle, isNavActive } from "@/config/navigation";
 import { signOutAction } from "@/lib/data/auth-actions";
 import { cn } from "@/lib/utils/cn";
 import { CommandSearchModal } from "./command-search-modal";
-import { NavIcon } from "./nav-icon";
 
 export interface AppHeaderProps {
   displayName: string | null;
@@ -31,7 +29,6 @@ export function AppHeader({
   const { openQuickAdd } = useQuickAdd();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchKey, setSearchKey] = useState(0);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const isDashboard = pathname === "/dashboard";
   const isYearGarden = pathname === "/year-garden" || pathname === "/year";
@@ -82,25 +79,15 @@ export function AppHeader({
         className={cn(
           "z-40 flex items-center justify-between gap-3",
           isDashboard
-            ? "sticky top-3 mx-3 mt-3 justify-between bg-transparent tablet:ml-auto tablet:mr-6 tablet:w-fit tablet:justify-end laptop:mr-10"
+            ? "sticky top-3 ml-auto mr-3 mt-3 w-fit justify-end bg-transparent tablet:mr-6 laptop:mr-10"
             : isYearGarden
-              ? "sticky top-3 mx-3 mt-3 h-14 rounded-[20px] border border-white/50 bg-white/75 px-2.5 shadow-[var(--shadow-1)] backdrop-blur-xl sm:px-4 tablet:mx-4"
-              : "sticky top-3 mx-3 mt-3 h-14 rounded-[20px] border border-[var(--divider)] bg-white/82 px-2.5 shadow-[var(--shadow-1)] backdrop-blur-md sm:px-4 tablet:mx-4",
+              ? "sticky top-3 mx-3 mt-3 h-14 rounded-[20px] border border-white/50 bg-white/75 px-3 shadow-[var(--shadow-1)] backdrop-blur-xl sm:px-4 tablet:mx-4"
+              : "sticky top-3 mx-3 mt-3 h-14 rounded-[20px] border border-[var(--divider)] bg-white/82 px-3 shadow-[var(--shadow-1)] backdrop-blur-md sm:px-4 tablet:mx-4",
         )}
       >
-        {/* LEFT ZONE — Mobile Menu Trigger + Context Breadcrumb & Date Pill */}
+        {/* LEFT ZONE — Context Breadcrumb & Date Pill (no mobile hamburger) */}
         {!isDashboard ? (
           <div className="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
-            <button
-              type="button"
-              aria-label="Open navigation menu"
-              onClick={() => setMobileMenuOpen(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--ink)] transition hover:bg-[var(--divider)]/40 tablet:hidden cursor-pointer"
-            >
-              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="h-5 w-5">
-                <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
-              </svg>
-            </button>
             <span className="hidden shrink-0 rounded-full border border-transparent bg-[var(--paper)] px-2 py-0.5 text-[10px] font-semibold tracking-[0.14em] text-[var(--muted)] wide:inline-flex">
               {sectionLabel}
             </span>
@@ -114,16 +101,7 @@ export function AppHeader({
             ) : null}
           </div>
         ) : (
-          <button
-            type="button"
-            aria-label="Open navigation menu"
-            onClick={() => setMobileMenuOpen(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/65 bg-white/70 text-[var(--ink)] shadow-xs backdrop-blur-xl transition hover:bg-white tablet:hidden cursor-pointer"
-          >
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="h-5 w-5">
-              <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
-            </svg>
-          </button>
+          <span className="sr-only">TRCKR Dashboard</span>
         )}
 
         {/* CENTER ZONE — Command / Global Search Pill */}
@@ -178,19 +156,7 @@ export function AppHeader({
             </button>
           ) : null}
 
-          {/* Quick add mobile icon trigger */}
-          <button
-            type="button"
-            aria-label="Quick add"
-            onClick={() => openQuickAdd("task")}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white shadow-xs transition active:scale-[0.96] tablet:hidden cursor-pointer"
-          >
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" className="h-4 w-4">
-              <path d="M10 4.5v11M4.5 10h11" />
-            </svg>
-          </button>
-
-          {/* Quick add primary accent button */}
+          {/* Quick add primary accent button (tablet/desktop only; mobile uses center bottom-bar +) */}
           <button
             type="button"
             onClick={() => openQuickAdd("task")}
@@ -265,38 +231,6 @@ export function AppHeader({
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
       />
-
-      <Dialog
-        open={mobileMenuOpen}
-        onClose={() => setMobileMenuOpen(false)}
-        variant="sheet"
-        title="Navigate"
-        description="Jump anywhere in TRCKR."
-      >
-        <div className="grid grid-cols-1 gap-1">
-          {ALL_NAV_ITEMS.map((item) => {
-            const active = isNavActive(pathname, item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                prefetch={true}
-                onClick={() => setMobileMenuOpen(false)}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "flex min-h-[44px] items-center gap-3 rounded-[var(--radius-input)] px-3 text-sm font-medium transition",
-                  active
-                    ? "bg-[var(--accent-primary)]/10 font-semibold text-[var(--accent-primary)]"
-                    : "text-ink hover:bg-surface-raised",
-                )}
-              >
-                <NavIcon name={item.icon} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </div>
-      </Dialog>
     </>
   );
 }

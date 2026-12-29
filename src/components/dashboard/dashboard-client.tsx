@@ -410,23 +410,23 @@ export function DashboardClient({
             ) : null}
           </div>
 
-          {/* Upper Right: Vertically stacked frosted glass pills with zero overlap */}
-          <div className="flex flex-col items-start gap-2.5 laptop:items-end">
-            {/* Sub-row A: Streak + Points pills */}
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-white/60 bg-white/55 px-4 text-xs font-semibold text-ink shadow-[0_4px_20px_rgba(0,0,0,0.06)] backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/50">
-                <FlameIcon className="h-4 w-4 text-[var(--accent-secondary)]" />
+          {/* Upper Right: Clean, evenly aligned frosted status pills */}
+          <div className="flex w-full flex-col items-stretch gap-2.5 sm:w-auto sm:items-start laptop:items-end">
+            {/* Sub-row A: Streak + Points pills (equal height, crisp single line) */}
+            <div className="flex w-full flex-nowrap items-center gap-2.5 sm:w-auto">
+              <div className="inline-flex h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/65 bg-white/68 px-3.5 text-xs font-semibold text-ink shadow-[0_4px_18px_rgba(23,32,28,0.06)] backdrop-blur-xl sm:flex-initial">
+                <FlameIcon className="h-4 w-4 shrink-0 text-[var(--accent-secondary)]" />
                 <span className="tabular-nums">
                   {data.streaks ? `${data.streaks.currentStreak} day streak` : "— streak"}
                 </span>
               </div>
 
-              <div className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-white/60 bg-white/55 px-4 text-xs font-semibold text-ink shadow-[0_4px_20px_rgba(0,0,0,0.06)] backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/50">
+              <div className="inline-flex h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/65 bg-white/68 px-3.5 text-xs font-semibold text-ink shadow-[0_4px_18px_rgba(23,32,28,0.06)] backdrop-blur-xl sm:flex-initial">
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 24 24"
                   fill="currentColor"
-                  className="h-4 w-4 text-[var(--accent-secondary)]"
+                  className="h-4 w-4 shrink-0 text-[var(--accent-secondary)]"
                 >
                   <path d="M12 2l2.9 6.2L22 9.2l-5 4.9 1.2 6.9L12 17.8 5.8 21l1.2-6.9-5-4.9 7.1-1Z" />
                 </svg>
@@ -438,11 +438,13 @@ export function DashboardClient({
               </div>
             </div>
 
-            {/* Sub-row B: Single cohesive frosted glass bar combining progress ring + scene switcher + Scene label */}
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/60 bg-white/55 p-1 pl-2 shadow-[0_4px_20px_rgba(0,0,0,0.06)] backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/50">
-              <div className="inline-flex items-center gap-2 pr-2">
-                <ProgressRing done={scoreDone} planned={scorePlanned} />
-                <span className="tabular-nums text-xs font-semibold text-ink">
+            {/* Sub-row B: Structured progress ring + scene switcher card (stacked cleanly on mobile, inline pill on laptop) */}
+            <div className="flex w-full flex-col gap-2.5 rounded-2xl border border-white/65 bg-white/68 p-3 shadow-[0_4px_18px_rgba(23,32,28,0.06)] backdrop-blur-xl sm:w-auto laptop:flex-row laptop:items-center laptop:gap-1 laptop:rounded-full laptop:p-1 laptop:pl-2">
+              <div className="flex items-center gap-2.5 px-0.5 laptop:pr-2">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center">
+                  <ProgressRing done={scoreDone} planned={scorePlanned} size={32} />
+                </div>
+                <span className="whitespace-nowrap tabular-nums text-sm font-medium text-ink laptop:text-xs laptop:font-semibold">
                   {scorePlanned > 0
                     ? `${scoreDone} of ${scorePlanned} done`
                     : "Nothing planned"}
@@ -451,54 +453,56 @@ export function DashboardClient({
 
               <span
                 aria-hidden="true"
-                className="hidden h-5 w-px bg-ink/15 tablet:inline-block"
+                className="hidden h-5 w-px bg-ink/15 laptop:inline-block"
               />
 
               <div
                 role="group"
                 aria-label="Preview scene lighting"
-                className="inline-flex items-center gap-0.5"
+                className="flex items-center justify-between gap-1 border-t border-[var(--divider)]/50 pt-2 laptop:justify-start laptop:gap-0.5 laptop:border-t-0 laptop:pt-0"
               >
-                {SCENE_OPTIONS.map((option) => {
-                  const normalizedActive =
-                    activeScene === "morning" ? "afternoon" : activeScene;
-                  const selected = normalizedActive === option.mode;
-                  return (
-                    <button
-                      key={option.mode}
-                      type="button"
-                      title={option.label}
-                      aria-label={`Scene: ${option.label}`}
-                      aria-pressed={selected}
-                      onClick={() => setSceneMode(option.mode)}
-                      className={cn(
-                        "relative inline-flex h-[38px] min-w-[38px] items-center justify-center rounded-full text-xs font-medium transition-colors duration-[var(--duration-instant)] cursor-pointer",
-                        selected
-                          ? option.activeColorClass
-                          : "text-ink/60 hover:text-ink",
-                      )}
-                    >
-                      {selected ? (
-                        <motion.span
-                          layoutId="scene-active-pill"
-                          transition={{ type: "spring", stiffness: 380, damping: 32 }}
-                          className="absolute inset-0 rounded-full bg-white/95 shadow-sm dark:bg-white/20"
-                          aria-hidden="true"
-                        />
-                      ) : null}
-                      <span className="relative z-10">
-                        <SceneIcon mode={option.mode} />
-                      </span>
-                    </button>
-                  );
-                })}
+                <div className="flex flex-1 items-center justify-around gap-1 laptop:flex-initial laptop:justify-start laptop:gap-0.5">
+                  {SCENE_OPTIONS.map((option) => {
+                    const normalizedActive =
+                      activeScene === "morning" ? "afternoon" : activeScene;
+                    const selected = normalizedActive === option.mode;
+                    return (
+                      <button
+                        key={option.mode}
+                        type="button"
+                        title={option.label}
+                        aria-label={`Scene: ${option.label}`}
+                        aria-pressed={selected}
+                        onClick={() => setSceneMode(option.mode)}
+                        className={cn(
+                          "relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-medium transition-colors duration-[var(--duration-instant)] cursor-pointer",
+                          selected
+                            ? option.activeColorClass
+                            : "text-ink/60 hover:text-ink",
+                        )}
+                      >
+                        {selected ? (
+                          <motion.span
+                            layoutId="scene-active-pill"
+                            transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                            className="absolute inset-0 rounded-full bg-white/95 shadow-sm"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        <span className="relative z-10">
+                          <SceneIcon mode={option.mode} />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <button
                   type="button"
                   title="Match current local time automatically"
                   aria-pressed={sceneMode === "auto"}
                   onClick={() => setSceneMode("auto")}
                   className={cn(
-                    "ml-1 inline-flex h-[32px] items-center border-l border-[var(--divider)] pl-2.5 pr-2 text-xs font-medium transition-colors cursor-pointer",
+                    "inline-flex h-8 shrink-0 items-center border-l border-[var(--divider)] pl-3 pr-2 text-xs font-medium transition-colors cursor-pointer",
                     sceneMode === "auto"
                       ? "font-semibold text-ink"
                       : "text-ink/60 hover:text-ink",
