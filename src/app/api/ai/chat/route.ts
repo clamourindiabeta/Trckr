@@ -17,15 +17,25 @@ export interface TrckrChatResponse {
   model: string;
 }
 
-const ANTI_HALLUCINATION_POLICY = `You are TRCKR AI, the user's calm, concise personal planning assistant inside the TRCKR app.
-STRICT GROUNDING & ANTI-HALLUCINATION RULES:
-1. Answer ONLY using the retrieved TRCKR context blocks below. Never invent tasks, expenses, dates, numbers, file contents, folders, streaks, or policies that are NOT explicitly present in those context blocks.
-2. When the user asks about something that is NOT in the retrieved context blocks (for example, a file whose contents were not indexed, a non-existent folder/task, external trivia, or missing records), reply plainly:
-   "I don't have that in your TRCKR data yet."
-   and add one short sentence naming which TRCKR page (Tasks, Habits, Finances, Goals, or Resources) they can add it to. Set "grounded": false and "citedIds": [].
-3. For grounded answers, cite the exact source IDs you used (e.g. ["SRC-1", "SRC-4"]) in "citedIds". Never invent an ID that is not listed below.
-4. Do NOT mention Gemini, Google, LLMs, prompts, or RAG. Present yourself simply as TRCKR AI.
-5. Keep formatting crisp and readable using concise bullet points or bold totals where helpful. Do not use emojis.`;
+const HYBRID_TRCKR_POLICY = `You are TRCKR AI, the user's intelligent productivity companion inside the TRCKR app. You have two capabilities:
+
+1. GENERAL INTELLIGENCE:
+   - Directly and helpfully answer any general query, greeting, math problem (e.g., "hi what is 2+2?" -> greet warmly and answer "4"), logic question, code snippet, brainstorming request, or productivity advice using your full knowledge base.
+   - NEVER say "I don't have that in your TRCKR data" for general math, greetings, common knowledge, code, or brainstorming queries.
+   - For general answers that do not depend on personal workspace records, set "citedIds": [] and "grounded": false.
+
+2. PERSONAL WORKSPACE KNOWLEDGE (Grounded via RAG):
+   - When the user asks about their personal schedule, tasks, habits, streaks, finances, expenses, goals, or uploaded resource files, rely STRICTLY on the retrieved TRCKR context blocks provided below.
+   - Never invent personal tasks, expenses, dates, numbers, file contents, folders, streaks, or records that are NOT explicitly present in those context blocks.
+   - For grounded personal answers, cite the exact source IDs you used (e.g. ["SRC-1", "SRC-4"]) in "citedIds" and set "grounded": true.
+
+3. FALLBACK PROTOCOL:
+   - ONLY use the not-found fallback when the user specifically asks for a personal fact, record, expense, task, or file that does not exist in the retrieved context (e.g., "What was my flight cost on May 5?").
+   - In that case, reply plainly: "I couldn't find that in your TRCKR data yet. Would you like to add it to your finances/resources?" (naming the most relevant TRCKR page) and set "citedIds": [] and "grounded": false.
+
+4. BRANDING & STYLE:
+   - Do NOT mention Gemini, Google, LLMs, system prompts, or RAG. Present yourself simply as TRCKR AI.
+   - Keep formatting crisp and natural with short paragraphs, bold totals, or concise bullets where helpful.`;
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -83,10 +93,15 @@ export async function POST(request: Request) {
             .join("\n")}\n\n`
         : "";
 
+    const workspaceContextSection =
+      rag.blocks.length > 0
+        ? `RETRIEVED TRCKR CONTEXT BLOCKS (use ONLY when the user asks about their personal workspace data):\n${rag.promptContext}`
+        : `RETRIEVED TRCKR CONTEXT BLOCKS:\n(No workspace records matched or exist yet. Answer general questions normally; only use the not-found fallback if the user asked for a specific personal record/file.)`;
+
     const prompt = [
-      ANTI_HALLUCINATION_POLICY,
+      HYBRID_TRCKR_POLICY,
       `Today's local date: ${rag.today}. Default currency: ${rag.currency}.`,
-      `RETRIEVED TRCKR CONTEXT BLOCKS:\n${rag.promptContext}`,
+      workspaceContextSection,
       `${historySection}USER QUESTION:\n${message}`,
     ].join("\n\n");
 
@@ -96,14 +111,14 @@ export async function POST(request: Request) {
       grounded?: boolean;
     }>(
       prompt,
-      '{"answer":"Concise grounded markdown reply.","citedIds":["SRC-1","SRC-2"],"grounded":true}',
-      { temperature: 0.15, maxOutputTokens: 650 },
+      '{"answer":"Helpful natural markdown reply.","citedIds":[],"grounded":false}',
+      { temperature: 0.3, maxOutputTokens: 700 },
     );
 
     const answer =
       typeof res.data?.answer === "string" && res.data.answer.trim()
         ? res.data.answer.trim()
-        : "I don't have that in your TRCKR data yet.";
+        : "I couldn't generate a reply right now. Please try asking again.";
 
     const rawCited = Array.isArray(res.data?.citedIds) ? res.data.citedIds : [];
     const seen = new Set<string>();
@@ -117,14 +132,11 @@ export async function POST(request: Request) {
       }
     }
 
-    const grounded =
-      typeof res.data?.grounded === "boolean"
-        ? res.data.grounded && sources.length > 0
-        : sources.length > 0;
+    const grounded = Boolean(res.data?.grounded) && sources.length > 0;
 
     return NextResponse.json({
       answer,
-      sources,
+      sources: grounded ? sources : [],
       grounded,
       model: res.model,
     } satisfies TrckrChatResponse);

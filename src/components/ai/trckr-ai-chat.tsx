@@ -19,12 +19,12 @@ interface ChatMessage {
   grounded?: boolean;
 }
 
-const STARTER_PROMPTS = [
-  "Summarize my pending tasks",
-  "Review my spending this week",
-  "What's in my Startup & Venture folder?",
-  "Check my habit streaks",
-] as const;
+const STARTER_PROMPTS: ReadonlyArray<{ label: string; prompt: string }> = [
+  { label: "📅 Review today's schedule", prompt: "Review my schedule and pending tasks for today" },
+  { label: "💡 Brainstorm weekly goals", prompt: "Help me brainstorm 3 focused goals for this week" },
+  { label: "📊 Analyze my spending", prompt: "Analyze my spending and top categories recently" },
+  { label: "🔍 Search my resources", prompt: "What folders and files are saved in my Resources?" },
+];
 
 /** Safe inline markdown renderer (bold **text** and inline `code`, zero HTML injection). */
 function renderInlineMarkdown(line: string, keyPrefix: string): ReactNode[] {
@@ -261,20 +261,20 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                 {firstName ? `How can I help, ${firstName}?` : "How can I help today?"}
               </h2>
               <p className="text-sm text-muted">
-                Ask anything about your workspace. Every answer cites real TRCKR records and never invents missing details.
+                Ask general questions, brainstorm ideas, or query your workspace. Personal lookups always cite real TRCKR records.
               </p>
             </div>
 
             <div className="grid w-full max-w-2xl grid-cols-1 gap-2.5 tablet:grid-cols-2">
-              {STARTER_PROMPTS.map((prompt) => (
+              {STARTER_PROMPTS.map((item) => (
                 <button
-                  key={prompt}
+                  key={item.label}
                   type="button"
                   disabled={loading}
-                  onClick={() => void sendMessage(prompt)}
+                  onClick={() => void sendMessage(item.prompt)}
                   className="flex min-h-[52px] items-center justify-between gap-3 rounded-2xl border border-[var(--divider)]/75 bg-[var(--paper)]/75 px-4 py-3 text-left text-xs font-medium text-ink transition hover:-translate-y-0.5 hover:border-[var(--accent-primary)]/50 hover:bg-white hover:shadow-sm cursor-pointer"
                 >
-                  <span>{prompt}</span>
+                  <span>{item.label}</span>
                   <span aria-hidden="true" className="text-[var(--accent-primary)]">
                     →
                   </span>
@@ -359,51 +359,56 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         )}
       </section>
 
-      {/* Pill-shaped message composer */}
-      <form
-        onSubmit={handleSubmit}
-        className="sticky bottom-20 z-20 flex items-end gap-2 rounded-[28px] border border-[var(--divider)] bg-white/95 p-2 pl-5 shadow-[0_8px_28px_rgba(23,32,28,0.08)] backdrop-blur-xl tablet:bottom-4"
-      >
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void sendMessage(input);
-            }
-          }}
-          placeholder="Ask about your tasks, habits, spending, or resources..."
-          aria-label="Message TRCKR AI"
-          maxLength={1500}
-          className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent py-2.5 text-sm text-ink placeholder:text-muted/75 outline-none"
-        />
+      {/* Pill-shaped message composer + connection status */}
+      <div className="sticky bottom-20 z-20 flex flex-col items-center gap-2 tablet:bottom-4">
+        <form
+          onSubmit={handleSubmit}
+          className="flex w-full items-end gap-2 rounded-[28px] border border-[var(--divider)] bg-white/95 p-2 pl-5 shadow-[0_8px_28px_rgba(23,32,28,0.08)] backdrop-blur-xl"
+        >
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void sendMessage(input);
+              }
+            }}
+            placeholder="Ask anything or query your tasks, habits, spending, or resources..."
+            aria-label="Message TRCKR AI"
+            maxLength={1500}
+            className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent py-2.5 text-sm text-ink placeholder:text-muted/75 outline-none"
+          />
 
-        {loading ? (
-          <button
-            type="button"
-            onClick={handleStop}
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--divider)] bg-[var(--paper)] px-4 text-xs font-semibold text-ink transition hover:bg-divider/40 cursor-pointer"
-          >
-            <span className="h-2.5 w-2.5 rounded-xs bg-ink" aria-hidden="true" />
-            Stop
-          </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={!input.trim()}
-            aria-label="Send message"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white shadow-xs transition hover:opacity-92 disabled:opacity-40 cursor-pointer"
-          >
-            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-              <path d="M10 15.5V4.5" />
-              <path d="M5.5 9L10 4.5L14.5 9" />
-            </svg>
-          </button>
-        )}
-      </form>
+          {loading ? (
+            <button
+              type="button"
+              onClick={handleStop}
+              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--divider)] bg-[var(--paper)] px-4 text-xs font-semibold text-ink transition hover:bg-divider/40 cursor-pointer"
+            >
+              <span className="h-2.5 w-2.5 rounded-xs bg-ink" aria-hidden="true" />
+              Stop
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              aria-label="Send message"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white shadow-xs transition hover:opacity-92 disabled:opacity-40 cursor-pointer"
+            >
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                <path d="M10 15.5V4.5" />
+                <path d="M5.5 9L10 4.5L14.5 9" />
+              </svg>
+            </button>
+          )}
+        </form>
+        <p className="text-[11px] font-medium text-muted/85">
+          Connected to Tasks · Habits · Finances · Resources
+        </p>
+      </div>
 
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
     </div>
