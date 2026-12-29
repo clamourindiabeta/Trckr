@@ -57,9 +57,9 @@ const themeBootstrapScript = `
       window.localStorage.setItem('trckr-theme', 'light');
     }
     var palette = window.localStorage.getItem('trckr-palette');
-    var valid = { sage:1, matcha:1, bloom:1, ocean:1, berry:1, amber:1, terracotta:1, slate:1, amethyst:1, aegean:1, rosewood:1, olive:1 };
+    var valid = { aura:1, sage:1, matcha:1, bloom:1, ocean:1, berry:1, amber:1, terracotta:1, slate:1, amethyst:1, aegean:1, rosewood:1, olive:1 };
     var legacy = { peach:'terracotta', mist:'ocean', lavender:'bloom', mint:'matcha', sand:'amber', night:'sage' };
-    var resolved = valid[palette] ? palette : (legacy[palette] || 'sage');
+    var resolved = valid[palette] ? palette : (legacy[palette] || 'aura');
     document.documentElement.setAttribute('data-palette', resolved);
     var rm = window.localStorage.getItem('trckr-reduced-motion');
     if (rm === 'true') {
@@ -74,7 +74,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html
       lang="en"
       data-theme="light"
-      data-palette="sage"
+      data-palette="aura"
       className={`${fraunces.variable} ${manrope.variable}`}
       suppressHydrationWarning
     >

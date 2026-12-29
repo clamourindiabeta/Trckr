@@ -18,6 +18,7 @@ export type UiSceneMode =
   | "night";
 
 export type ColourPaletteId =
+  | "aura"
   | "sage"
   | "matcha"
   | "bloom"
@@ -83,6 +84,18 @@ export const UI_SCENE_MODES: ReadonlyArray<UiSceneMode> = [
 export const CLIMBER_STYLES: ReadonlyArray<ClimberStyle> = ["drawn", "photo"];
 
 export const COLOUR_PALETTES: ReadonlyArray<ColourPaletteMeta> = [
+  {
+    id: "aura",
+    label: "Aura",
+    description: "Cyan · Indigo · Rose",
+    isDark: false,
+    accentPrimary: "#6366F1",
+    accentSecondary: "#38BDF8",
+    accentGlow: "#EC4899",
+    swatchStart: "#38BDF8",
+    swatchEnd: "#EC4899",
+    accent: "#6366F1",
+  },
   {
     id: "sage",
     label: "Sage Garden",

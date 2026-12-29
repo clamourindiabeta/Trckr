@@ -588,7 +588,58 @@ html[data-palette] {
   --ring: var(--focus-ring);
 }
 
-/* 1. Sage Garden (Default) — Pine · Sage · Gold */
+/* 0. Aura (Default) — Cyan · Indigo · Violet · Rose */
+html[data-palette="aura"] {
+  --aura-cyan: #38bdf8;
+  --aura-indigo: #6366f1;
+  --aura-violet: #8b5cf6;
+  --aura-rose: #ec4899;
+  --aura-gradient: linear-gradient(135deg, #38bdf8 0%, #6366f1 50%, #ec4899 100%);
+  --aura-glow: radial-gradient(circle, rgba(99, 102, 241, 0.14) 0%, rgba(236, 72, 153, 0.08) 50%, transparent 72%);
+
+  --bg: #FAFAFC;
+  --surface: #FFFFFF;
+  --surface-raised: #FFFFFF;
+  --paper: #F4F5F8;
+  --card: #FFFFFF;
+  --ink: #0f172a;
+  --muted: #475569;
+  --divider: #E5E7EB;
+
+  --accent-primary: #6366f1;
+  --accent-secondary: #8b5cf6;
+  --accent-glow: #ec4899;
+  --sage: #6366f1;
+  --sage-deep: #4f46e5;
+  --sage-soft: rgba(99, 102, 241, 0.12);
+  --btn-primary-bg: #6366f1;
+  --btn-primary-bg-hover: #4f46e5;
+  --btn-primary-fg: #FFFFFF;
+  --focus-ring: #6366f1;
+  --priority-normal: #6366f1;
+  --priority-normal-bg: rgba(99, 102, 241, 0.12);
+  --canvas-gradient:
+    radial-gradient(ellipse 75% 58% at 8% 8%, rgba(56, 189, 248, 0.13), transparent 64%),
+    radial-gradient(ellipse 68% 54% at 92% 14%, rgba(139, 92, 246, 0.11), transparent 62%),
+    radial-gradient(ellipse 64% 52% at 50% 96%, rgba(236, 72, 153, 0.08), transparent 64%),
+    linear-gradient(160deg, #FAFAFC 0%, #F7F7FB 55%, #FCF9FB 100%);
+}
+
+html[data-palette="aura"] aside[aria-label="Primary navigation"] a[aria-current="page"] span.rounded-full {
+  background-image: var(--aura-gradient);
+}
+
+html[data-palette="aura"] [class*="bg-btn-primary-bg"],
+html[data-palette="aura"] button[class*="bg-[var(--accent-primary)]"] {
+  background-image: var(--aura-gradient);
+}
+
+html[data-palette="aura"] [class*="bg-btn-primary-bg"]:hover,
+html[data-palette="aura"] button[class*="bg-[var(--accent-primary)]"]:hover {
+  filter: brightness(1.05);
+}
+
+/* 1. Sage Garden — Pine · Sage · Gold */
 html[data-palette="sage"] {
   --accent-primary: #1E352F;
   --accent-secondary: #6C8B7D;

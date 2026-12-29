@@ -62,9 +62,10 @@ describe("theme helpers", () => {
     expect(nextThemeMode("system")).toBe("light");
   });
 
-  it("defines 12 three-color accent palettes and migrates legacy palette IDs", () => {
-    expect(COLOUR_PALETTES).toHaveLength(12);
+  it("defines 13 three-color accent palettes (Aura default + 12 preserved) and migrates legacy palette IDs", () => {
+    expect(COLOUR_PALETTES).toHaveLength(13);
     expect(COLOUR_PALETTES.map((p) => p.id)).toEqual([
+      "aura",
       "sage",
       "matcha",
       "bloom",
@@ -85,8 +86,8 @@ describe("theme helpers", () => {
       expect(p.accentGlow).toMatch(/^#[0-9A-Fa-f]{6}$/);
     }
     expect(normalizeColourPalette("lavender", "light")).toBe("bloom");
-    expect(normalizeColourPalette("invalid", "dark")).toBe("sage");
-    expect(normalizeColourPalette(undefined, "light")).toBe("sage");
+    expect(normalizeColourPalette("invalid", "dark")).toBe("aura");
+    expect(normalizeColourPalette(undefined, "light")).toBe("aura");
 
     expect(UI_SCENE_MODES).toContain("dawn");
     expect(normalizeUiSceneMode("dawn", "morning")).toBe("dawn");

@@ -49,7 +49,7 @@ export function normalizeColourPalette(
   if (typeof rawPalette === "string" && rawPalette in LEGACY_PALETTE_MAP) {
     return LEGACY_PALETTE_MAP[rawPalette]!;
   }
-  return "sage";
+  return "aura";
 }
 
 export function isUiSceneMode(value: unknown): value is UiSceneMode {
