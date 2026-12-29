@@ -175,14 +175,14 @@ export function MonthlyResetClient({ data }: MonthlyResetClientProps) {
   };
 
   const habitScorePct = data.averagePct !== null ? Math.round(data.averagePct) : null;
-  const habitScoreLabel =
+  const habitScoreStatus =
     habitScorePct === null
-      ? "—"
+      ? null
       : habitScorePct >= 85
-        ? `${habitScorePct}% Strong`
+        ? "Strong"
         : habitScorePct >= 65
-          ? `${habitScorePct}% Solid`
-          : `${habitScorePct}% Growing`;
+          ? "Solid"
+          : "Growing";
 
   return (
     <div className="flex flex-col gap-6 pb-8">
@@ -404,55 +404,62 @@ export function MonthlyResetClient({ data }: MonthlyResetClientProps) {
 
           {/* 4 visual stat tiles */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1 rounded-2xl border border-sage/25 bg-sage-soft/55 p-4">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-sage-deep">
+            <div className="flex min-w-0 flex-col gap-1 overflow-hidden rounded-2xl border border-sage/25 bg-sage-soft/55 p-3.5 sm:p-4">
+              <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-sage-deep">
                 Habit score
               </span>
-              <span className="tabular-nums font-heading text-2xl font-medium text-ink">
-                {habitScoreLabel}
-              </span>
-              <span className="tabular-nums text-[11px] text-muted">
+              <div className="flex flex-wrap items-baseline gap-1.5">
+                <span className="whitespace-nowrap tabular-nums font-heading text-xl font-medium text-ink sm:text-2xl lg:text-3xl">
+                  {habitScorePct !== null ? `${habitScorePct}%` : "—"}
+                </span>
+                {habitScoreStatus ? (
+                  <span className="inline-flex rounded-full bg-white/75 px-2 py-0.5 text-[10px] font-semibold text-sage-deep sm:text-[11px]">
+                    {habitScoreStatus}
+                  </span>
+                ) : null}
+              </div>
+              <span className="truncate tabular-nums text-[11px] text-muted">
                 {data.completedItems}/{data.plannedItems} done
               </span>
             </div>
 
-            <div className="flex flex-col gap-1 rounded-2xl border border-mist/30 bg-mist-soft/55 p-4">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink/75">
+            <div className="flex min-w-0 flex-col gap-1 overflow-hidden rounded-2xl border border-mist/30 bg-mist-soft/55 p-3.5 sm:p-4">
+              <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-ink/75">
                 Total steps
               </span>
-              <span className="tabular-nums font-heading text-2xl font-medium text-ink">
+              <span className="whitespace-nowrap tabular-nums font-heading text-xl font-medium text-ink sm:text-2xl lg:text-3xl">
                 {data.healthSummary.totalSteps.toLocaleString()}
               </span>
-              <span className="tabular-nums text-[11px] text-muted">
+              <span className="truncate tabular-nums text-[11px] text-muted">
                 {data.healthSummary.stepsDaysLogged}d logged
               </span>
             </div>
 
-            <div className="flex flex-col gap-1 rounded-2xl border border-[var(--gold-border)] bg-[var(--gold-surface)] p-4">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink/75">
+            <div className="flex min-w-0 flex-col gap-1 overflow-hidden rounded-2xl border border-[var(--gold-border)] bg-[var(--gold-surface)] p-3.5 sm:p-4">
+              <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-ink/75">
                 Net savings
               </span>
-              <span className="tabular-nums font-heading text-2xl font-medium text-ink">
+              <span className="whitespace-nowrap tabular-nums font-heading text-xl font-medium text-ink sm:text-2xl lg:text-3xl">
                 {formatCurrencyAmount(
                   data.financeSummary.netSavings,
                   data.financeSummary.currency,
                 )}
               </span>
-              <span className="text-[11px] text-muted">
+              <span className="truncate text-[11px] text-muted">
                 {data.financeSummary.currency} this month
               </span>
             </div>
 
-            <div className="flex flex-col gap-1 rounded-2xl border border-[var(--lavender-border)] bg-[var(--lavender-surface)] p-4">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink/75">
+            <div className="flex min-w-0 flex-col gap-1 overflow-hidden rounded-2xl border border-[var(--lavender-border)] bg-[var(--lavender-surface)] p-3.5 sm:p-4">
+              <span className="truncate text-[11px] font-semibold uppercase tracking-wide text-ink/75">
                 Sleep avg
               </span>
-              <span className="tabular-nums font-heading text-2xl font-medium text-ink">
+              <span className="whitespace-nowrap tabular-nums font-heading text-xl font-medium text-ink sm:text-2xl lg:text-3xl">
                 {data.healthSummary.avgSleepHours !== null
                   ? `${data.healthSummary.avgSleepHours} hrs`
                   : "—"}
               </span>
-              <span className="tabular-nums text-[11px] text-muted">
+              <span className="truncate tabular-nums text-[11px] text-muted">
                 Goal: {data.healthSummary.sleepTargetHours}h
               </span>
             </div>

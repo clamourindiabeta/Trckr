@@ -441,145 +441,156 @@ export function VisionClient({ data }: VisionClientProps) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Smart Layout Dropdown */}
-          <div className="relative">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+          {/* Primary row on mobile: Smart Layout + Auto-fit & Arrange */}
+          <div className="flex items-center justify-between gap-2 sm:justify-start">
+            {/* Smart Layout Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                aria-expanded={layoutMenuOpen}
+                onClick={() => {
+                  setLayoutMenuOpen((v) => !v);
+                  setMoodMenuOpen(false);
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] backdrop-blur-md transition hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+              >
+                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-sage-deep">
+                  <path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6L10 2.5Z" />
+                </svg>
+                <span>Smart Layout ({activeLayoutMeta.shortLabel})</span>
+                <span aria-hidden="true" className="text-muted">▾</span>
+              </button>
+
+              {layoutMenuOpen ? (
+                <div className="absolute left-0 z-40 mt-2 w-72 rounded-2xl border border-[var(--glass-border)] bg-surface p-2 shadow-xl sm:left-auto sm:right-0">
+                  {VISION_LAYOUT_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setLayoutMenuOpen(false);
+                        void persistPrefs(m.id, moodPreset);
+                      }}
+                      className={cn(
+                        "flex w-full flex-col gap-0.5 rounded-xl px-3 py-2.5 text-left transition cursor-pointer",
+                        layoutMode === m.id ? "bg-sage-soft text-ink" : "hover:bg-bg text-ink",
+                      )}
+                    >
+                      <span className="text-xs font-semibold">{m.label}</span>
+                      <span className="text-[11px] text-muted">{m.description}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
             <button
               type="button"
-              aria-expanded={layoutMenuOpen}
-              onClick={() => {
-                setLayoutMenuOpen((v) => !v);
-                setMoodMenuOpen(false);
-              }}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] backdrop-blur-md transition hover:border-sage/50 cursor-pointer"
+              disabled={arranging || data.items.length === 0}
+              onClick={() => void handleAutoFitArrange()}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-btn-primary-bg px-3.5 text-xs font-semibold text-btn-primary-fg shadow-[var(--shadow-1)] transition hover:bg-btn-primary-hover sm:min-h-[42px] sm:px-4 cursor-pointer disabled:opacity-55"
             >
-              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" className="h-3.5 w-3.5 text-sage-deep">
-                <path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6L10 2.5Z" />
-              </svg>
-              <span>Smart Layout ({activeLayoutMeta.shortLabel})</span>
-              <span aria-hidden="true" className="text-muted">▾</span>
+              {arranging ? "Arranging…" : "Auto-fit & Arrange"}
             </button>
-
-            {layoutMenuOpen ? (
-              <div className="absolute right-0 z-40 mt-2 w-72 rounded-2xl border border-[var(--glass-border)] bg-surface p-2 shadow-xl">
-                {VISION_LAYOUT_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      setLayoutMenuOpen(false);
-                      void persistPrefs(m.id, moodPreset);
-                    }}
-                    className={cn(
-                      "flex w-full flex-col gap-0.5 rounded-xl px-3 py-2.5 text-left transition cursor-pointer",
-                      layoutMode === m.id ? "bg-sage-soft text-ink" : "hover:bg-bg text-ink",
-                    )}
-                  >
-                    <span className="text-xs font-semibold">{m.label}</span>
-                    <span className="text-[11px] text-muted">{m.description}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
           </div>
 
-          <button
-            type="button"
-            disabled={arranging || data.items.length === 0}
-            onClick={() => void handleAutoFitArrange()}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-btn-primary-bg px-4 text-xs font-semibold text-btn-primary-fg shadow-[var(--shadow-1)] transition hover:bg-btn-primary-hover cursor-pointer disabled:opacity-55"
+          {/* Secondary actions: single scrollable horizontal strip on mobile */}
+          <div
+            className={cn(
+              "flex items-center gap-2 whitespace-nowrap pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0",
+              moodMenuOpen ? "overflow-visible" : "overflow-x-auto scrollbar-none",
+            )}
           >
-            {arranging ? "Arranging…" : "Auto-fit & Arrange"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setEditingItem(null);
-              setPhotoModalKey((k) => k + 1);
-              setPhotoModalOpen(true);
-            }}
-            className="inline-flex min-h-[42px] items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 cursor-pointer"
-          >
-            + Add photo
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setNoteModalKey((k) => k + 1);
-              setNoteModalOpen(true);
-            }}
-            className="inline-flex min-h-[42px] items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 cursor-pointer"
-          >
-            + Add note
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setGoalModalOpen(true)}
-            className="inline-flex min-h-[42px] items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 cursor-pointer"
-          >
-            Link to goal
-          </button>
-
-          {/* Mood presets popover */}
-          <div className="relative">
             <button
               type="button"
-              aria-expanded={moodMenuOpen}
               onClick={() => {
-                setMoodMenuOpen((v) => !v);
-                setLayoutMenuOpen(false);
+                setEditingItem(null);
+                setPhotoModalKey((k) => k + 1);
+                setPhotoModalOpen(true);
               }}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 cursor-pointer"
+              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
             >
-              <span
-                className="h-3.5 w-3.5 rounded-full border border-white/60"
-                style={{ background: activeMood.swatch }}
-                aria-hidden="true"
-              />
-              <span>Mood</span>
+              + Add photo
             </button>
 
-            {moodMenuOpen ? (
-              <div className="absolute right-0 z-40 mt-2 w-60 rounded-2xl border border-[var(--glass-border)] bg-surface p-2 shadow-xl">
-                {VISION_MOOD_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      setMoodMenuOpen(false);
-                      void persistPrefs(layoutMode, preset.id);
-                    }}
-                    className={cn(
-                      "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition cursor-pointer",
-                      moodPreset === preset.id ? "bg-sage-soft" : "hover:bg-bg",
-                    )}
-                  >
-                    <span
-                      className="h-6 w-6 shrink-0 rounded-full border border-divider/70"
-                      style={{ background: preset.swatch }}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <span className="block text-xs font-semibold text-ink">{preset.label}</span>
-                      <span className="block truncate text-[10px] text-muted">{preset.description}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
+            <button
+              type="button"
+              onClick={() => {
+                setNoteModalKey((k) => k + 1);
+                setNoteModalOpen(true);
+              }}
+              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+            >
+              + Add note
+            </button>
 
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={handleExportPng}
-            className="inline-flex min-h-[42px] items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3.5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 cursor-pointer disabled:opacity-55"
-          >
-            {exporting ? "Exporting…" : "Share / Export"}
-          </button>
+            <button
+              type="button"
+              onClick={() => setGoalModalOpen(true)}
+              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+            >
+              Link to goal
+            </button>
+
+            {/* Mood presets popover */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                aria-expanded={moodMenuOpen}
+                onClick={() => {
+                  setMoodMenuOpen((v) => !v);
+                  setLayoutMenuOpen(false);
+                }}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer"
+              >
+                <span
+                  className="h-3.5 w-3.5 rounded-full border border-white/60"
+                  style={{ background: activeMood.swatch }}
+                  aria-hidden="true"
+                />
+                <span>Mood</span>
+              </button>
+
+              {moodMenuOpen ? (
+                <div className="absolute right-0 z-40 mt-2 w-60 rounded-2xl border border-[var(--glass-border)] bg-surface p-2 shadow-xl">
+                  {VISION_MOOD_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setMoodMenuOpen(false);
+                        void persistPrefs(layoutMode, preset.id);
+                      }}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition cursor-pointer",
+                        moodPreset === preset.id ? "bg-sage-soft" : "hover:bg-bg",
+                      )}
+                    >
+                      <span
+                        className="h-6 w-6 shrink-0 rounded-full border border-divider/70"
+                        style={{ background: preset.swatch }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <span className="block text-xs font-semibold text-ink">{preset.label}</span>
+                        <span className="block truncate text-[10px] text-muted">{preset.description}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={handleExportPng}
+              className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-3 text-xs font-semibold text-ink shadow-[var(--shadow-1)] hover:border-sage/50 sm:min-h-[42px] sm:px-3.5 cursor-pointer disabled:opacity-55"
+            >
+              {exporting ? "Exporting…" : "Share / Export"}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -633,18 +644,18 @@ export function VisionClient({ data }: VisionClientProps) {
         </svg>
 
         {/* Smart layout floating status pill */}
-        <div className="pointer-events-none absolute inset-x-0 top-9 z-20 flex justify-center px-3">
+        <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3 sm:top-9">
           <span
             className={cn(
-              "inline-flex items-center gap-2 rounded-full border px-3.5 py-1 text-[11px] font-medium shadow-[var(--shadow-1)] backdrop-blur-md",
+              "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-medium shadow-[var(--shadow-1)] backdrop-blur-md sm:gap-2 sm:px-3.5 sm:py-1 sm:text-[11px]",
               isDarkCanvas
                 ? "border-white/15 bg-black/35 text-white/90"
                 : "border-[var(--glass-border)] bg-[var(--glass-bg-strong)] text-ink/85",
             )}
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-sage" aria-hidden="true" />
-            <span>
-              Smart layout {layoutMode === "free" ? "paused" : "active"}: Drag any item to re-cluster or link goals.
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sage" aria-hidden="true" />
+            <span className="truncate">
+              Smart layout {layoutMode === "free" ? "paused" : "active"}: Drag to re-cluster or link goals.
             </span>
           </span>
         </div>

@@ -832,19 +832,19 @@ export function FinancesClient({ data, dateFormat }: FinancesClientProps) {
 
           {/* Two soft tinted stat tiles: In & Out */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1 rounded-2xl border border-sage/20 bg-sage-soft/55 px-4 py-3.5">
+            <div className="flex min-w-0 flex-col gap-1 overflow-hidden rounded-2xl border border-sage/20 bg-sage-soft/55 px-3.5 py-3 sm:px-4 sm:py-3.5">
               <span className="text-xs font-semibold uppercase tracking-wide text-sage-deep">
                 In
               </span>
-              <span className="tabular-nums font-heading text-2xl font-medium text-ink tablet:text-3xl">
+              <span className="whitespace-nowrap tabular-nums font-heading text-xl font-medium text-ink sm:text-2xl lg:text-3xl">
                 {formatCurrencyAmount(monthlyIncome, data.defaultCurrency)}
               </span>
             </div>
-            <div className="flex flex-col gap-1 rounded-2xl border border-apricot/25 bg-apricot-soft/45 px-4 py-3.5">
+            <div className="flex min-w-0 flex-col gap-1 overflow-hidden rounded-2xl border border-apricot/25 bg-apricot-soft/45 px-3.5 py-3 sm:px-4 sm:py-3.5">
               <span className="text-xs font-semibold uppercase tracking-wide text-ink/80">
                 Out
               </span>
-              <span className="tabular-nums font-heading text-2xl font-medium text-ink tablet:text-3xl">
+              <span className="whitespace-nowrap tabular-nums font-heading text-xl font-medium text-ink sm:text-2xl lg:text-3xl">
                 {formatCurrencyAmount(monthlyExpense, data.defaultCurrency)}
               </span>
             </div>
@@ -857,7 +857,7 @@ export function FinancesClient({ data, dateFormat }: FinancesClientProps) {
             </span>
             <span
               className={cn(
-                "tabular-nums font-heading text-2xl font-medium",
+                "whitespace-nowrap tabular-nums font-heading text-xl font-medium sm:text-2xl",
                 leftToSpend >= 0 ? "text-ink" : "text-danger",
               )}
             >
