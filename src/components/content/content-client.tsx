@@ -361,30 +361,46 @@ export function ContentClient({
     }
   };
 
+  const isAbortError = (err: unknown): boolean =>
+    err instanceof DOMException && err.name === "AbortError";
+
   const handleDelete = async (post: ContentPost) => {
     setSheetOpen(false);
     setPosts((prev) => prev.filter((row) => row.id !== post.id));
-    const res = await deleteContentPostAction(post.id);
-    if (!res.ok) {
+    try {
+      const res = await deleteContentPostAction(post.id);
+      if (!res.ok) {
+        setPosts((prev) => [post, ...prev]);
+        show({ message: res.error, tone: "error" });
+        return;
+      }
+      show({
+        message: `Deleted "${post.title}".`,
+        tone: "neutral",
+        actionLabel: "Undo",
+        durationMs: 6000,
+        onAction: () => {
+          void restoreContentPostAction(post.id)
+            .then((r) => {
+              if (r.ok) {
+                setPosts((prev) => [r.post, ...prev]);
+                router.refresh();
+              } else {
+                show({ message: r.error, tone: "error" });
+              }
+            })
+            .catch((err) => {
+              if (isAbortError(err)) return;
+              show({ message: "No connection right now. Please try again.", tone: "error" });
+            });
+        },
+      });
+      router.refresh();
+    } catch (err) {
+      if (isAbortError(err)) return;
       setPosts((prev) => [post, ...prev]);
-      show({ message: res.error, tone: "error" });
-      return;
+      show({ message: "No connection right now. Please try again.", tone: "error" });
     }
-    show({
-      message: `Deleted "${post.title}".`,
-      tone: "neutral",
-      actionLabel: "Undo",
-      durationMs: 6000,
-      onAction: () => {
-        void restoreContentPostAction(post.id).then((r) => {
-          if (r.ok) {
-            setPosts((prev) => [r.post, ...prev]);
-            router.refresh();
-          }
-        });
-      },
-    });
-    router.refresh();
   };
 
   const startDragPost = (event: DragEvent<HTMLElement>, postId: string) => {
@@ -1165,7 +1181,7 @@ export function ContentClient({
       </section>
 
       <ContentSheet
-        key={sheetKey}
+        key={`content-sheet-${sheetKey}`}
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         editingPost={editingPost}
@@ -1184,7 +1200,7 @@ export function ContentClient({
       />
 
       <ContentTopicsDialog
-        key={topicsKey}
+        key={`content-topics-${topicsKey}`}
         open={topicsOpen}
         initialTopics={topics}
         onClose={() => setTopicsOpen(false)}

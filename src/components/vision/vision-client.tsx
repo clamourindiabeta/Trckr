@@ -201,11 +201,19 @@ export function VisionClient({ data }: VisionClientProps) {
     VISION_LAYOUT_MODES.find((m) => m.id === layoutMode) ?? VISION_LAYOUT_MODES[0]!;
   const isCompactStack = canvasSize.width < 640 || layoutMode === "masonry";
 
+  const isAbortError = (err: unknown): boolean =>
+    err instanceof DOMException && err.name === "AbortError";
+
   const persistPrefs = async (nextLayout: VisionLayoutMode, nextMood: VisionMoodPresetId) => {
     setLayoutMode(nextLayout);
     setMoodPreset(nextMood);
     setPosOverrides({});
-    await saveVisionBoardPrefsAction({ layoutMode: nextLayout, moodPreset: nextMood });
+    try {
+      await saveVisionBoardPrefsAction({ layoutMode: nextLayout, moodPreset: nextMood });
+    } catch (err) {
+      if (isAbortError(err)) return;
+      show({ message: "No connection right now. Layout updated locally.", tone: "neutral" });
+    }
   };
 
   const handleAutoFitArrange = async () => {
@@ -234,6 +242,9 @@ export function VisionClient({ data }: VisionClientProps) {
       ]);
       show({ message: "Auto-arranged collage without overlaps.", tone: "success" });
       router.refresh();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      show({ message: "No connection right now. Please try again.", tone: "error" });
     } finally {
       setArranging(false);
     }
@@ -256,6 +267,9 @@ export function VisionClient({ data }: VisionClientProps) {
         tone: "success",
       });
       router.refresh();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      show({ message: "No connection right now. Please try again.", tone: "error" });
     } finally {
       setSeeding(false);
     }
@@ -387,19 +401,26 @@ export function VisionClient({ data }: VisionClientProps) {
     // Switch silently to Free Canvas when dragging manually so positions stick.
     if (layoutMode !== "free") {
       setLayoutMode("free");
-      void saveVisionBoardPrefsAction({ layoutMode: "free", moodPreset });
+      void saveVisionBoardPrefsAction({ layoutMode: "free", moodPreset }).catch(() => {
+        // Ignore transient offline errors for layout preference sync.
+      });
     }
 
     const meta = parseVisionMeta(entry.item.alt_text, entry.item.image_path);
-    const res = await updateVisionLayoutAction(entry.item.id, {
-      pos_x: latest.x,
-      pos_y: latest.y,
-      width: latest.width,
-      height: latest.height,
-      alt_text: serializeVisionMeta({ ...meta, rotation: latest.rotation }),
-    });
-    if (!res.ok) {
-      show({ message: res.error, tone: "error" });
+    try {
+      const res = await updateVisionLayoutAction(entry.item.id, {
+        pos_x: latest.x,
+        pos_y: latest.y,
+        width: latest.width,
+        height: latest.height,
+        alt_text: serializeVisionMeta({ ...meta, rotation: latest.rotation }),
+      });
+      if (!res.ok) {
+        show({ message: res.error, tone: "error" });
+      }
+    } catch (err) {
+      if (isAbortError(err)) return;
+      show({ message: "No connection right now. Position kept locally.", tone: "neutral" });
     }
   };
 
@@ -411,13 +432,18 @@ export function VisionClient({ data }: VisionClientProps) {
       ...prev,
       [entry.item.id]: { ...box, rotation: nextRot },
     }));
-    await updateVisionLayoutAction(entry.item.id, {
-      pos_x: box.x,
-      pos_y: box.y,
-      width: box.width,
-      height: box.height,
-      alt_text: serializeVisionMeta({ ...meta, rotation: nextRot }),
-    });
+    try {
+      await updateVisionLayoutAction(entry.item.id, {
+        pos_x: box.x,
+        pos_y: box.y,
+        width: box.width,
+        height: box.height,
+        alt_text: serializeVisionMeta({ ...meta, rotation: nextRot }),
+      });
+    } catch (err) {
+      if (isAbortError(err)) return;
+      show({ message: "No connection right now. Rotation kept locally.", tone: "neutral" });
+    }
   };
 
   const handleDelete = async (entry: VisionBoardDisplayItem) => {
@@ -429,33 +455,49 @@ export function VisionClient({ data }: VisionClientProps) {
       next.add(entry.item.id);
       return next;
     });
-    const res = await deleteVisionItemAction(entry.item.id);
-    if (!res.ok) {
-      setHiddenDeletedIds((prev) => {
-        const next = new Set(prev);
-        next.delete(entry.item.id);
-        return next;
-      });
-      show({ message: res.error, tone: "error" });
-      return;
-    }
-    show({
-      message: "Removed from vision board.",
-      tone: "neutral",
-      actionLabel: "Undo",
-      durationMs: 6000,
-      onAction: () => {
+    try {
+      const res = await deleteVisionItemAction(entry.item.id);
+      if (!res.ok) {
         setHiddenDeletedIds((prev) => {
           const next = new Set(prev);
           next.delete(entry.item.id);
           return next;
         });
-        void restoreVisionItemAction(entry.item.id).then((r) => {
-          if (r.ok) router.refresh();
-        });
-      },
-    });
-    router.refresh();
+        show({ message: res.error, tone: "error" });
+        return;
+      }
+      show({
+        message: "Removed from vision board.",
+        tone: "neutral",
+        actionLabel: "Undo",
+        durationMs: 6000,
+        onAction: () => {
+          setHiddenDeletedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(entry.item.id);
+            return next;
+          });
+          void restoreVisionItemAction(entry.item.id)
+            .then((r) => {
+              if (r.ok) router.refresh();
+              else show({ message: r.error, tone: "error" });
+            })
+            .catch((err) => {
+              if (isAbortError(err)) return;
+              show({ message: "No connection right now. Please try again.", tone: "error" });
+            });
+        },
+      });
+      router.refresh();
+    } catch (err) {
+      if (isAbortError(err)) return;
+      setHiddenDeletedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(entry.item.id);
+        return next;
+      });
+      show({ message: "No connection right now. Please try again.", tone: "error" });
+    }
   };
 
   const handleExportPng = () => {
@@ -1005,7 +1047,7 @@ export function VisionClient({ data }: VisionClientProps) {
       </section>
 
       <VisionPhotoModal
-        key={photoModalKey}
+        key={`vision-photo-${photoModalKey}`}
         open={photoModalOpen}
         editing={editingItem}
         goals={data.goals}
@@ -1018,7 +1060,7 @@ export function VisionClient({ data }: VisionClientProps) {
       />
 
       <VisionNoteModal
-        key={noteModalKey}
+        key={`vision-note-${noteModalKey}`}
         open={noteModalOpen}
         goals={data.goals}
         onClose={() => setNoteModalOpen(false)}
@@ -1029,6 +1071,7 @@ export function VisionClient({ data }: VisionClientProps) {
       />
 
       <VisionGoalLinkModal
+        key="vision-goal-link"
         open={goalModalOpen}
         items={visibleItems}
         goals={data.goals}

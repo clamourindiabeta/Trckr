@@ -738,10 +738,15 @@ export function VisionGoalLinkModal({
 
   const handleChange = async (itemId: string, nextGoalId: string) => {
     setBusyId(itemId);
-    const res = await linkVisionItemGoalAction(itemId, nextGoalId || null);
-    setBusyId(null);
-    if (res.ok) {
-      onUpdated("Updated goal link.");
+    try {
+      const res = await linkVisionItemGoalAction(itemId, nextGoalId || null);
+      if (res.ok) {
+        onUpdated("Updated goal link.");
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+    } finally {
+      setBusyId(null);
     }
   };
 
