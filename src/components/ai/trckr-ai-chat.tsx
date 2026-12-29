@@ -340,24 +340,24 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   return (
     <div
       data-ai-chat-shell=""
-      className="mx-auto flex h-full min-h-0 w-full max-w-[900px] flex-col gap-3 overflow-hidden px-3 pt-2 sm:gap-4 sm:px-6 sm:pt-3"
+      className="mx-auto flex h-full min-h-0 w-full max-w-[900px] flex-col gap-2.5 overflow-hidden px-3 pt-2.5 sm:gap-4 sm:px-6 sm:pt-3"
     >
-      {/* Header row (fixed) */}
-      <header className="flex shrink-0 items-center justify-between gap-2 sm:gap-3">
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+      {/* Desktop/tablet header row (hidden on mobile to eliminate duplicate "Aura" heading & truncated subtitle) */}
+      <header className="hidden shrink-0 items-center justify-between gap-3 md:flex">
+        <div className="flex min-w-0 items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/favicon.svg"
+            src="/icon.png"
             alt="Aura logo"
             width={36}
             height={36}
-            className="h-9 w-9 shrink-0 rounded-xl shadow-xs"
+            className="h-9 w-9 shrink-0 object-contain drop-shadow-[0_4px_12px_rgba(124,58,237,0.18)]"
           />
           <div className="min-w-0">
-            <h1 className="font-heading text-xl font-medium leading-tight tracking-tight text-ink sm:text-2xl">
+            <h1 className="font-heading text-2xl font-medium leading-tight tracking-tight text-ink">
               Aura
             </h1>
-            <p className="line-clamp-1 text-[11px] text-muted sm:text-xs">
+            <p className="line-clamp-1 text-xs text-muted">
               Grounded strictly in your tasks, habits, finances, goals, and resources.
             </p>
           </div>
@@ -366,7 +366,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         <button
           type="button"
           onClick={handleNewChat}
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--divider)] bg-white/85 px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:border-[var(--accent-primary)] hover:bg-white sm:px-4 cursor-pointer"
+          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--divider)] bg-white/85 px-4 text-xs font-semibold text-ink shadow-xs transition hover:border-[var(--accent-primary)] hover:bg-white cursor-pointer"
         >
           <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" className="h-3.5 w-3.5">
             <path d="M10 4.5v11M4.5 10h11" />
@@ -378,39 +378,53 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       {/* Main chat canvas (only this inner scroller scrolls) */}
       <section
         aria-label="Aura conversation"
-        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px] border border-white/80 bg-white/75 shadow-[0_8px_32px_rgba(23,32,28,0.045)] backdrop-blur-xl sm:rounded-[28px]"
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px] border border-white/80 bg-white/75 shadow-[0_8px_32px_rgba(23,32,28,0.045)] backdrop-blur-xl sm:rounded-[28px]"
       >
+        {/* Compact mobile-only "+ New chat" pill inside top-right corner of the chat area */}
+        <div className="flex shrink-0 items-center justify-end px-3 pt-3 md:hidden">
+          <button
+            type="button"
+            onClick={handleNewChat}
+            className="inline-flex min-h-[34px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--divider)] bg-white/90 px-3 text-[11px] font-semibold text-ink shadow-xs transition hover:border-[var(--accent-primary)] hover:bg-white cursor-pointer"
+          >
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-3 w-3">
+              <path d="M10 4.5v11M4.5 10h11" />
+            </svg>
+            New chat
+          </button>
+        </div>
+
         <div
           ref={scrollContainerRef}
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4 tablet:p-6"
+          className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-3 pt-1 md:p-6"
         >
           {messages.length === 0 ? (
-            <div className="my-auto flex flex-col items-center gap-5 py-6 text-center sm:gap-6 sm:py-10">
+            <div className="my-auto flex flex-col items-center gap-3.5 py-2 text-center sm:gap-5 sm:py-8">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="/favicon.svg"
-                alt=""
+                src="/icon.png"
+                alt="Aura"
                 width={52}
                 height={52}
-                className="h-12 w-12 rounded-2xl shadow-sm sm:h-[52px] sm:w-[52px]"
+                className="h-11 w-11 object-contain drop-shadow-[0_6px_16px_rgba(124,58,237,0.2)] sm:h-[52px] sm:w-[52px]"
               />
-              <div className="flex max-w-md flex-col gap-1.5">
-                <h2 className="font-heading text-2xl font-medium tracking-tight text-ink sm:text-3xl">
+              <div className="flex max-w-md flex-col gap-1">
+                <h2 className="font-heading text-[1.45rem] font-medium leading-tight tracking-tight text-ink sm:text-3xl">
                   {firstName ? `How can I help, ${firstName}?` : "How can I help today?"}
                 </h2>
-                <p className="text-xs text-muted sm:text-sm">
+                <p className="text-xs leading-snug text-muted sm:text-sm sm:leading-relaxed">
                   Ask general questions, brainstorm ideas, or query your workspace. Personal lookups always cite real Aura records.
                 </p>
               </div>
 
-              <div className="grid w-full max-w-2xl grid-cols-1 gap-2.5 tablet:grid-cols-2">
+              <div className="grid w-full max-w-2xl grid-cols-1 gap-2 tablet:grid-cols-2 sm:gap-2.5">
                 {STARTER_PROMPTS.map((item) => (
                   <button
                     key={item.label}
                     type="button"
                     disabled={loading}
                     onClick={() => void sendMessage(item.prompt)}
-                    className="flex min-h-[48px] items-center justify-between gap-3 rounded-2xl border border-[var(--divider)]/75 bg-[var(--paper)]/75 px-4 py-2.5 text-left text-xs font-medium text-ink transition hover:-translate-y-0.5 hover:border-[var(--accent-primary)]/50 hover:bg-white hover:shadow-sm disabled:opacity-55 sm:min-h-[52px] sm:py-3 cursor-pointer"
+                    className="flex min-h-[42px] items-center justify-between gap-2.5 rounded-2xl border border-[var(--divider)]/75 bg-[var(--paper)]/75 px-3.5 py-2 text-left text-xs font-medium text-ink transition hover:-translate-y-0.5 hover:border-[var(--accent-primary)]/50 hover:bg-white hover:shadow-sm disabled:opacity-55 sm:min-h-[52px] sm:gap-3 sm:px-4 sm:py-3 cursor-pointer"
                   >
                     <span>{item.label}</span>
                     <span aria-hidden="true" className="text-[var(--accent-primary)]">
@@ -440,11 +454,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                       <div className="flex w-full max-w-[94%] items-start gap-2.5 sm:max-w-[84%] sm:gap-3">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src="/favicon.svg"
+                          src="/icon.png"
                           alt="Aura"
                           width={28}
                           height={28}
-                          className="mt-0.5 h-7 w-7 shrink-0 rounded-lg shadow-xs"
+                          className="mt-0.5 h-7 w-7 shrink-0 object-contain drop-shadow-[0_2px_6px_rgba(124,58,237,0.16)]"
                         />
                         <div className="flex min-w-0 flex-1 flex-col gap-2.5 rounded-[22px] rounded-tl-md border border-[var(--divider)]/70 bg-white px-4 py-3.5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
                           <SafeMarkdown text={msg.content} />
@@ -485,11 +499,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                 <div className="flex items-start gap-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src="/favicon.svg"
+                    src="/icon.png"
                     alt=""
                     width={28}
                     height={28}
-                    className="mt-0.5 h-7 w-7 shrink-0 rounded-lg opacity-80"
+                    className="mt-0.5 h-7 w-7 shrink-0 object-contain opacity-85"
                   />
                   <div className="flex items-center gap-2 rounded-[22px] rounded-tl-md border border-[var(--divider)]/70 bg-white px-4 py-3 text-xs text-muted shadow-xs">
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--accent-primary)]/30 border-t-[var(--accent-primary)]" />
@@ -504,11 +518,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         </div>
       </section>
 
-      {/* Pinned pill-shaped message composer (stays cleanly above mobile bottom nav) */}
-      <div className="shrink-0 flex flex-col items-center gap-1.5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] tablet:pb-4">
+      {/* Pinned pill-shaped message composer (sits cleanly above fixed mobile bottom nav) */}
+      <div className="shrink-0 flex flex-col items-center gap-1 pb-[calc(5.5rem+env(safe-area-inset-bottom))] tablet:pb-4 sm:gap-1.5">
         <form
           onSubmit={handleSubmit}
-          className="flex w-full items-end gap-2 rounded-[28px] border border-[var(--divider)] bg-white/95 p-2 pl-4 shadow-[0_8px_28px_rgba(23,32,28,0.08)] backdrop-blur-xl sm:pl-5"
+          className="flex w-full items-end gap-2 rounded-[28px] border border-[var(--divider)] bg-white/95 p-1.5 pl-4 shadow-[0_8px_28px_rgba(23,32,28,0.08)] backdrop-blur-xl sm:p-2 sm:pl-5"
         >
           <textarea
             ref={textareaRef}
@@ -551,7 +565,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
             </button>
           )}
         </form>
-        <p className="text-[11px] font-medium text-muted/85">
+        <p className="hidden text-[11px] font-medium text-muted/85 sm:block">
           Connected to Tasks · Habits · Finances · Resources
         </p>
       </div>

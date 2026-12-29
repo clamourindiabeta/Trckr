@@ -47,7 +47,7 @@ export function AppShell({
       defaultPriority={profile.default_priority}
     >
       <div
-        className="relative flex min-h-[100dvh] w-full max-w-full overflow-x-hidden text-ink transition-colors duration-[var(--duration-standard)] has-[[data-ai-chat-shell]]:h-[100dvh] has-[[data-ai-chat-shell]]:overflow-hidden"
+        className="relative flex min-h-[100dvh] w-full max-w-full overflow-x-hidden text-ink transition-colors duration-[var(--duration-standard)] has-[[data-ai-chat-shell]]:h-[100dvh] has-[[data-ai-chat-shell]]:max-h-[100dvh] has-[[data-ai-chat-shell]]:overflow-hidden"
         style={{ background: "var(--canvas-gradient)" }}
       >
         <ThemeSync
@@ -66,7 +66,7 @@ export function AppShell({
             avatarUrl={avatarUrl}
             timezone={profile.timezone}
           />
-          <main className="min-w-0 flex-1 pb-24 has-[[data-ai-chat-shell]]:min-h-0 has-[[data-ai-chat-shell]]:overflow-hidden has-[[data-ai-chat-shell]]:pb-0 tablet:pb-10">
+          <main className="min-w-0 flex-1 pb-24 has-[[data-ai-chat-shell]]:min-h-0 has-[[data-ai-chat-shell]]:overflow-hidden has-[[data-ai-chat-shell]]:!pb-0 tablet:pb-10">
             {children}
           </main>
         </div>
