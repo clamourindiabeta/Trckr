@@ -155,7 +155,7 @@
     background-color: var(--bg);
     color: var(--ink);
     font-family: var(--font-manrope), system-ui, -apple-system, sans-serif;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   body {
@@ -164,7 +164,7 @@
     font-size: var(--text-base); /* 17px on phone */
     line-height: 1.55;
     min-height: 100dvh;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   @media (min-width: 1024px) {

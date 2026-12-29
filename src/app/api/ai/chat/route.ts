@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { FAST_CHAT_MODELS, GeminiApiError, streamText } from "@/lib/ai/gemini";
+import {
+  FAST_CHAT_MODELS,
+  GeminiApiError,
+  streamChat,
+  type GeminiContentTurn,
+} from "@/lib/ai/gemini";
 import {
   needsWorkspaceRag,
   retrieveTrckrContextWithTimeout,
@@ -14,12 +19,83 @@ export interface ChatTurnInput {
   content: string;
 }
 
-const GENERAL_POLICY = `You are Aura, a calm, crisp personal AI assistant and productivity companion. Answer general questions, math, planning, advice, and brainstorming directly using your knowledge. Never claim data is missing for general queries. Do not mention Gemini, Google, or LLMs. Keep answers clean and concise.`;
+const MAX_MESSAGE_CHARS = 4000;
+const MAX_HISTORY_TURNS = 60;
+const MAX_TOTAL_HISTORY_CHARS = 100_000;
 
-const RAG_POLICY = `You are Aura, the user's personal AI assistant. Use ONLY the retrieved context blocks below for personal tasks, habits, streaks, finances, goals, or resources. Never invent missing records. If a requested personal record is absent, reply: "I couldn't find that in your Aura data yet." and name the relevant page. Append inline tags like [SRC-1] for records you cite. Do not mention Gemini, Google, or RAG.`;
+const GENERAL_POLICY = `You are Aura, a calm, thoughtful personal AI assistant and productivity companion. Answer general questions, math, planning, advice, writing, code, and brainstorming directly using your knowledge. Give clear, well-structured, complete answers — concise for simple questions, and thorough with full detail for complex ones. Format multi-part answers cleanly with Markdown headings, bold labels, lists, or code blocks where helpful. Remember and refer back to earlier messages in the conversation naturally. Never claim data is missing for general queries. Do not mention Gemini, Google, or LLMs.`;
+
+const RAG_POLICY = `You are Aura, the user's personal AI assistant. Use ONLY the retrieved context blocks below for personal tasks, habits, streaks, finances, goals, or resources. Never invent missing records. If a requested personal record is absent, reply: "I couldn't find that in your Aura data yet." and name the relevant page. Append inline tags like [SRC-1] for records you cite. Format answers clearly with Markdown and remember prior turns in the conversation. Do not mention Gemini, Google, or RAG.`;
 
 function encodeNdjson(event: Record<string, unknown>): Uint8Array {
   return new TextEncoder().encode(`${JSON.stringify(event)}\n`);
+}
+
+function normalizeHistory(raw: unknown): ChatTurnInput[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = raw
+    .filter(
+      (item): item is ChatTurnInput =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        ((item as ChatTurnInput).role === "user" ||
+          (item as ChatTurnInput).role === "assistant") &&
+        typeof (item as ChatTurnInput).content === "string",
+    )
+    .map((item) => ({
+      role: item.role,
+      content: item.content.trim(),
+    }))
+    .filter((item) => item.content.length > 0)
+    .slice(-MAX_HISTORY_TURNS);
+
+  // Enforce a generous total-character safety cap from the newest turns backward.
+  let totalChars = 0;
+  const kept: ChatTurnInput[] = [];
+  for (let i = valid.length - 1; i >= 0; i -= 1) {
+    const turn = valid[i]!;
+    if (totalChars + turn.content.length > MAX_TOTAL_HISTORY_CHARS && kept.length > 0) {
+      break;
+    }
+    totalChars += turn.content.length;
+    kept.push(turn);
+  }
+  kept.reverse();
+  return kept;
+}
+
+/**
+ * Converts chat history + current user message into Gemini's strict alternating
+ * `contents` array (`role: "user" | "model"`), always starting and ending with "user".
+ */
+function buildGeminiContents(
+  history: ChatTurnInput[],
+  currentUserText: string,
+): GeminiContentTurn[] {
+  const turns: GeminiContentTurn[] = [];
+
+  const pushTurn = (role: "user" | "model", text: string) => {
+    const cleaned = text.trim();
+    if (!cleaned) return;
+    const prev = turns[turns.length - 1];
+    if (prev && prev.role === role) {
+      prev.parts[0]!.text = `${prev.parts[0]!.text}\n\n${cleaned}`;
+      return;
+    }
+    turns.push({ role, parts: [{ text: cleaned }] });
+  };
+
+  for (const h of history) {
+    pushTurn(h.role === "assistant" ? "model" : "user", h.content);
+  }
+
+  // Gemini requires the first turn in `contents` to have role "user".
+  while (turns.length > 0 && turns[0]!.role !== "user") {
+    turns.shift();
+  }
+
+  pushTurn("user", currentUserText);
+  return turns;
 }
 
 export async function POST(request: Request) {
@@ -33,54 +109,47 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
   }
 
-  let body: { message?: unknown; history?: unknown };
+  let body: { message?: unknown; history?: unknown; messages?: unknown };
   try {
-    body = (await request.json()) as { message?: unknown; history?: unknown };
+    body = (await request.json()) as {
+      message?: unknown;
+      history?: unknown;
+      messages?: unknown;
+    };
   } catch {
     return NextResponse.json({ error: "Invalid JSON request." }, { status: 400 });
   }
 
-  const message = typeof body.message === "string" ? body.message.trim() : "";
+  // Support both `{ message, history }` and `{ messages }` payloads seamlessly.
+  let message = typeof body.message === "string" ? body.message.trim() : "";
+  let rawHistory: unknown = body.history;
+  if (!message && Array.isArray(body.messages) && body.messages.length > 0) {
+    const normalizedAll = normalizeHistory(body.messages);
+    const last = normalizedAll[normalizedAll.length - 1];
+    if (last && last.role === "user") {
+      message = last.content;
+      rawHistory = normalizedAll.slice(0, -1);
+    }
+  }
+
   if (!message) {
     return NextResponse.json({ error: "Enter a message first." }, { status: 400 });
   }
-  if (message.length > 1500) {
+  if (message.length > MAX_MESSAGE_CHARS) {
     return NextResponse.json(
-      { error: "Keep messages under 1,500 characters." },
+      { error: "Keep messages under 4,000 characters." },
       { status: 400 },
     );
   }
 
-  const history: ChatTurnInput[] = Array.isArray(body.history)
-    ? body.history
-        .filter(
-          (item): item is ChatTurnInput =>
-            Boolean(item) &&
-            typeof item === "object" &&
-            ((item as ChatTurnInput).role === "user" ||
-              (item as ChatTurnInput).role === "assistant") &&
-            typeof (item as ChatTurnInput).content === "string",
-        )
-        .slice(-6)
-        .map((item) => ({
-          role: item.role,
-          content: item.content.trim().slice(0, 500),
-        }))
-    : [];
-
-  const historySection =
-    history.length > 0
-      ? `HISTORY:\n${history
-          .map((h) => `${h.role === "user" ? "User" : "AI"}: ${h.content}`)
-          .join("\n")}\n\n`
-      : "";
-
+  const history = normalizeHistory(rawHistory);
   const useRag = needsWorkspaceRag(message);
 
   const responseStream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let sourceById = new Map<string, RagSource>();
-      let prompt = "";
+      let systemInstruction = GENERAL_POLICY;
+      let userTextForTurn = message;
       let ragMs = 0;
       let firstTokenMs: number | null = null;
       let modelUsed = "";
@@ -99,28 +168,28 @@ export async function POST(request: Request) {
           );
           ragMs = Date.now() - ragStart;
           sourceById = new Map(rag.blocks.map((b) => [b.source.id, b.source]));
-          prompt = [
+          systemInstruction = [
             RAG_POLICY,
             `Date: ${rag.today} | Currency: ${rag.currency}`,
             `CONTEXT:\n${rag.promptContext}`,
-            `${historySection}USER: ${message}`,
           ].join("\n\n");
+          userTextForTurn = message;
         } else {
           controller.enqueue(
             encodeNdjson({ type: "status", phase: "thinking", usedRag: false }),
           );
-          prompt = [
-            GENERAL_POLICY,
-            `${historySection}USER: ${message}`,
-          ].join("\n\n");
         }
 
-        const { stream, model } = await streamText(prompt, {
+        const contents = buildGeminiContents(history, userTextForTurn);
+
+        const { stream, model } = await streamChat(contents, {
           models: FAST_CHAT_MODELS,
+          systemInstruction,
           thinkingLevel: useRag ? "low" : "minimal",
-          temperature: useRag ? 0.15 : 0.4,
-          maxOutputTokens: 1024,
-          timeoutMs: 8000,
+          temperature: useRag ? 0.15 : 0.45,
+          maxOutputTokens: 8192,
+          timeoutMs: 25000,
+          idleTimeoutMs: 30000,
           signal: request.signal,
         });
         modelUsed = model;

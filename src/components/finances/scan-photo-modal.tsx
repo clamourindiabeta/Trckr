@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
 import { Badge } from "@/components/ui/badge";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { saveScannedTransactionsAction } from "@/lib/data/finance-actions";
@@ -30,7 +38,8 @@ export function ScanPhotoModal({
   defaultCurrency,
 }: ScanPhotoModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const descId = useId();
 
@@ -121,6 +130,13 @@ export function ScanPhotoModal({
     } finally {
       setScanning(false);
     }
+  };
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset value so re-selecting the exact same file still fires onChange.
+    e.target.value = "";
+    if (file) void processFile(file);
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -255,16 +271,21 @@ export function ScanPhotoModal({
             )}
           >
             <input
-              ref={fileInputRef}
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              disabled={scanning || saving}
+              className="sr-only"
+              onChange={handleFileChange}
+            />
+            <input
+              ref={cameraInputRef}
               type="file"
               accept="image/*"
               capture="environment"
               disabled={scanning || saving}
               className="sr-only"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void processFile(f);
-              }}
+              onChange={handleFileChange}
             />
 
             {previewUrl ? (
@@ -285,19 +306,58 @@ export function ScanPhotoModal({
                 strokeLinejoin="round"
                 className="h-8 w-8 text-muted"
               >
-                <path d="M4 7a2 2 0 0 1 2-2h2l1.5-2h5L16 5h2a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z" />
-                <circle cx="12" cy="12.5" r="3.5" />
+                <rect x="3" y="4" width="18" height="16" rx="3" />
+                <circle cx="8.5" cy="9.5" r="1.5" />
+                <path d="m21 16-4.5-4.5L7 20" />
               </svg>
             )}
 
-            <button
-              type="button"
-              disabled={scanning || saving}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-surface px-5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] transition hover:bg-divider/30 cursor-pointer"
-            >
-              {previewUrl ? "Choose another photo" : "Choose or capture photo"}
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                disabled={scanning || saving}
+                onClick={() => galleryInputRef.current?.click()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-surface px-5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] transition hover:bg-divider/30 disabled:opacity-55 cursor-pointer"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-4 w-4 text-muted"
+                >
+                  <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                  <circle cx="8.5" cy="9.5" r="1.5" />
+                  <path d="m21 16-4.5-4.5L7 20" />
+                </svg>
+                <span>{previewUrl ? "Choose another photo" : "Upload from Gallery"}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={scanning || saving}
+                onClick={() => cameraInputRef.current?.click()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-divider/80 bg-surface/80 px-5 text-xs font-semibold text-ink shadow-[var(--shadow-1)] transition hover:bg-divider/30 disabled:opacity-55 cursor-pointer"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-4 w-4 text-muted"
+                >
+                  <path d="M4 7a2 2 0 0 1 2-2h2l1.5-2h5L16 5h2a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z" />
+                  <circle cx="12" cy="12.5" r="3.5" />
+                </svg>
+                <span>{previewUrl ? "Retake Photo" : "Take Photo"}</span>
+              </button>
+            </div>
             <span className="text-[11px] text-muted">
               JPG, PNG, or WebP · max 5 MB · processed server-side
             </span>

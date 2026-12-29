@@ -18,7 +18,8 @@ export const BUSY_GEMINI_MESSAGE =
 const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504, 513]);
 const RETRY_DELAYS_MS = [300, 800] as const;
 const STREAM_RETRY_DELAY_MS = 300;
-const DEFAULT_STREAM_TIMEOUT_MS = 8000;
+const DEFAULT_STREAM_TIMEOUT_MS = 25000;
+const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 30000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -327,13 +328,25 @@ export async function generateText(
   });
 }
 
+export interface GeminiContentTurn {
+  role: "user" | "model";
+  parts: Array<{ text: string }>;
+}
+
+export interface GeminiStreamOptions extends GeminiRequestOptions {
+  signal?: AbortSignal;
+  systemInstruction?: string;
+  idleTimeoutMs?: number;
+}
+
 /**
- * Streams plain text tokens via SSE (`streamGenerateContent?alt=sse`) so chat replies
- * display their first token in under ~1 second. Retries/falls back cleanly before emitting.
+ * Streams plain text tokens from a multi-turn Gemini `contents` conversation via SSE
+ * (`streamGenerateContent?alt=sse`). Uses an initial TTFB timeout and resets an idle
+ * watchdog per received chunk so long responses never abort mid-sentence.
  */
-export async function streamText(
-  prompt: string,
-  opts: GeminiRequestOptions & { signal?: AbortSignal } = {},
+export async function streamChat(
+  contents: GeminiContentTurn[],
+  opts: GeminiStreamOptions = {},
 ): Promise<{ stream: ReadableStream<string>; model: string }> {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
@@ -342,6 +355,7 @@ export async function streamText(
 
   const models = resolveGeminiModels(opts.models);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS;
+  const idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
   let lastStatus = 502;
   let lastDetail = "";
 
@@ -362,14 +376,19 @@ export async function streamText(
             : {}),
         };
 
+        const payload: Record<string, unknown> = {
+          contents,
+          generationConfig,
+          ...(opts.systemInstruction
+            ? { systemInstruction: { parts: [{ text: opts.systemInstruction }] } }
+            : {}),
+        };
+
         res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: linked.controller.signal,
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig,
-          }),
+          body: JSON.stringify(payload),
         });
       } catch (networkErr) {
         linked.cleanup();
@@ -449,51 +468,84 @@ export async function streamText(
         throw new GeminiApiError("Aura returned an empty stream.", 502);
       }
 
+      // Response headers arrived — clear initial TTFB timer so long streams finish freely.
+      linked.cleanup();
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      // Keep SSE buffer across pull() calls so lines split across chunks are never dropped.
+      let buffer = "";
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const clearIdleTimer = () => {
+        if (idleTimer !== null) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+      };
+
+      const resetIdleTimer = () => {
+        clearIdleTimer();
+        idleTimer = setTimeout(() => {
+          void reader.cancel(new Error(`Stream idle timeout after ${idleTimeoutMs}ms`)).catch(() => {});
+        }, idleTimeoutMs);
+      };
+
+      const extractDeltaFromLine = (rawLine: string): string => {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) return "";
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") return "";
+        try {
+          const parsed = JSON.parse(payload) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string }> };
+            }>;
+          };
+          return (parsed.candidates?.[0]?.content?.parts ?? [])
+            .map((p) => p.text ?? "")
+            .join("");
+        } catch {
+          return "";
+        }
+      };
 
       const stream = new ReadableStream<string>({
         async pull(controller) {
-          let buffer = "";
+          resetIdleTimer();
           try {
             while (true) {
               const { done, value } = await reader.read();
               if (done) {
-                linked.cleanup();
+                clearIdleTimer();
+                buffer += decoder.decode();
+                if (buffer.trim()) {
+                  const trailing = extractDeltaFromLine(buffer);
+                  buffer = "";
+                  if (trailing) {
+                    controller.enqueue(trailing);
+                  }
+                }
                 controller.close();
                 return;
               }
+              resetIdleTimer();
               buffer += decoder.decode(value, { stream: true });
               const lines = buffer.split("\n");
               buffer = lines.pop() ?? "";
 
               let emitted = false;
               for (const rawLine of lines) {
-                const line = rawLine.trim();
-                if (!line.startsWith("data:")) continue;
-                const payload = line.slice(5).trim();
-                if (!payload || payload === "[DONE]") continue;
-                try {
-                  const parsed = JSON.parse(payload) as {
-                    candidates?: Array<{
-                      content?: { parts?: Array<{ text?: string }> };
-                    }>;
-                  };
-                  const delta = (parsed.candidates?.[0]?.content?.parts ?? [])
-                    .map((p) => p.text ?? "")
-                    .join("");
-                  if (delta) {
-                    controller.enqueue(delta);
-                    emitted = true;
-                  }
-                } catch {
-                  // Skip incomplete/non-JSON SSE heartbeat frames safely.
+                const delta = extractDeltaFromLine(rawLine);
+                if (delta) {
+                  controller.enqueue(delta);
+                  emitted = true;
                 }
               }
               if (emitted) return;
             }
           } catch (err) {
-            linked.cleanup();
+            clearIdleTimer();
             if (opts.signal?.aborted) {
               controller.close();
               return;
@@ -502,7 +554,7 @@ export async function streamText(
           }
         },
         cancel() {
-          linked.cleanup();
+          clearIdleTimer();
           void reader.cancel().catch(() => {});
         },
       });
@@ -512,6 +564,17 @@ export async function streamText(
   }
 
   throw buildFriendlyGeminiError(lastStatus, lastDetail);
+}
+
+/**
+ * Streams plain text tokens via SSE (`streamGenerateContent?alt=sse`) so chat replies
+ * display their first token in under ~1 second. Retries/falls back cleanly before emitting.
+ */
+export async function streamText(
+  prompt: string,
+  opts: GeminiRequestOptions & { signal?: AbortSignal } = {},
+): Promise<{ stream: ReadableStream<string>; model: string }> {
+  return streamChat([{ role: "user", parts: [{ text: prompt }] }], opts);
 }
 
 /** Generates strict structured JSON output and parses it safely. */
