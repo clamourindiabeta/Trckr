@@ -98,56 +98,64 @@ function getLightingPreset(timeOfDay: GardenTimeOfDay, weather: GardenWeather) {
   const isOvercast = weather === "mist" || weather === "storm";
   if (timeOfDay === "night") {
     return {
-      bg: 0x0e1726,
-      fogColor: 0x121f30,
-      sunColor: 0xa4c0ed,
-      sunIntensity: 0.78,
+      bg: 0x1b2a40,
+      fogColor: 0x22344d,
+      ambientColor: 0x9ab3d8,
+      ambientIntensity: 0.92,
+      sunColor: 0xc2d8fa,
+      sunIntensity: 1.35,
       sunPos: [-14, 18, 12] as [number, number, number],
-      hemiSky: 0x3b4d70,
-      hemiGround: 0x18231c,
-      hemiIntensity: 0.78,
-      lanternIntensity: 3.1,
-      cloudColor: 0x4b6078,
+      hemiSky: 0x7ea0cf,
+      hemiGround: 0x4b5c42,
+      hemiIntensity: 1.15,
+      lanternIntensity: 4.6,
+      cloudColor: 0x6f85a0,
     };
   }
   if (timeOfDay === "dusk") {
     return {
-      bg: 0x3b2c44,
-      fogColor: 0x4e394e,
-      sunColor: 0xf7a470,
-      sunIntensity: 1.65,
+      bg: 0x4d3a58,
+      fogColor: 0x624962,
+      ambientColor: 0xdcb8c4,
+      ambientIntensity: 0.95,
+      sunColor: 0xffb88a,
+      sunIntensity: 1.95,
       sunPos: [-18, 9, 12] as [number, number, number],
-      hemiSky: 0xa882a8,
-      hemiGround: 0x2e382c,
-      hemiIntensity: 0.92,
-      lanternIntensity: 2.3,
-      cloudColor: 0xe6b2a2,
+      hemiSky: 0xd0a8cc,
+      hemiGround: 0x5c5842,
+      hemiIntensity: 1.2,
+      lanternIntensity: 3.2,
+      cloudColor: 0xefc0b0,
     };
   }
   if (timeOfDay === "morning") {
     return {
       bg: isOvercast ? 0xd2dfe6 : 0xdff0f7,
       fogColor: isOvercast ? 0xd2dfe6 : 0xdff0f7,
+      ambientColor: 0xf4f7fb,
+      ambientIntensity: isOvercast ? 0.95 : 1.05,
       sunColor: 0xffe6b8,
-      sunIntensity: isOvercast ? 1.35 : 2.38,
+      sunIntensity: isOvercast ? 1.55 : 2.55,
       sunPos: [20, 17, 14] as [number, number, number],
-      hemiSky: 0xdff0f7,
-      hemiGround: 0x627c50,
-      hemiIntensity: 1.18,
-      lanternIntensity: 0.75,
+      hemiSky: 0xe6f4ff,
+      hemiGround: 0x799662,
+      hemiIntensity: 1.32,
+      lanternIntensity: 0.85,
       cloudColor: isOvercast ? 0xc2cdd4 : 0xffffff,
     };
   }
   return {
     bg: isOvercast ? 0xccd9e0 : 0xdff0f7,
     fogColor: isOvercast ? 0xccd9e0 : 0xdff0f7,
+    ambientColor: 0xf7fbff,
+    ambientIntensity: isOvercast ? 0.95 : 1.1,
     sunColor: 0xffefc9,
-    sunIntensity: isOvercast ? 1.35 : 2.45,
+    sunIntensity: isOvercast ? 1.55 : 2.65,
     sunPos: [16, 20, 15] as [number, number, number],
-    hemiSky: 0xe6f4fa,
-    hemiGround: 0x648252,
-    hemiIntensity: 1.22,
-    lanternIntensity: 0.55,
+    hemiSky: 0xecf7ff,
+    hemiGround: 0x7b9964,
+    hemiIntensity: 1.35,
+    lanternIntensity: 0.65,
     cloudColor: isOvercast ? 0xbecad2 : 0xffffff,
   };
 }
@@ -267,7 +275,7 @@ export function YearGarden3DCanvas({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.24;
     renderer.domElement.style.display = "block";
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
@@ -284,7 +292,13 @@ export function YearGarden3DCanvas({
       isAnimatingCamRef.current = false;
     });
 
-    // Warm BSL/Complementary-inspired lighting
+    // Warm BSL/Complementary-inspired lighting (readable cozy night & crisp daylight)
+    const ambient = new THREE.AmbientLight(
+      initLight.ambientColor,
+      initLight.ambientIntensity,
+    );
+    scene.add(ambient);
+
     const hemi = new THREE.HemisphereLight(
       initLight.hemiSky,
       initLight.hemiGround,
@@ -497,7 +511,7 @@ export function YearGarden3DCanvas({
       scene.add(capBot, core, capTop);
       const plNeedsLight = !withPost && lx === 0; // Keep total PointLights low for smooth WebGL
       if (plNeedsLight) {
-        const pl = new THREE.PointLight(0xffc966, Math.max(0.45, initLight.lanternIntensity), 12);
+        const pl = new THREE.PointLight(0xffc966, Math.max(0.55, initLight.lanternIntensity), 15);
         pl.position.set(lx, ly, lz);
         scene.add(pl);
         lanternLights.push(pl);
@@ -1008,6 +1022,8 @@ export function YearGarden3DCanvas({
       const light = getLightingPreset(timeRef.current, weatherRef.current);
       if (scene.background instanceof THREE.Color) scene.background.setHex(light.bg);
       if (scene.fog instanceof THREE.Fog) scene.fog.color.setHex(light.fogColor);
+      ambient.color.setHex(light.ambientColor);
+      ambient.intensity = light.ambientIntensity;
       sun.color.setHex(light.sunColor);
       sun.intensity = light.sunIntensity;
       sun.position.set(...light.sunPos);

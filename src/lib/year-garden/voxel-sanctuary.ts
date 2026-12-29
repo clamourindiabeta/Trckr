@@ -83,7 +83,7 @@ export function buildVoxelSanctuary(
     top.position.set(lx, ly + 0.15, lz);
     scene.add(bot, core, top);
     if (withLight) {
-      const pl = new THREE.PointLight(0xffca6b, Math.max(0.55, initLanternIntensity), range);
+      const pl = new THREE.PointLight(0xffca6b, Math.max(0.65, initLanternIntensity), range + 3);
       pl.position.set(lx, ly, lz);
       scene.add(pl);
       lanternLights.push(pl);
@@ -355,7 +355,7 @@ export function buildVoxelSanctuary(
   }
   mill.add(millBase, millUpper, millRoof1, millRoof2, millRoof3, millWin, chimney, waterwheel);
   scene.add(mill);
-  const millLight = new THREE.PointLight(0xffb85c, Math.max(0.85, initLanternIntensity), 12);
+  const millLight = new THREE.PointLight(0xffb85c, Math.max(0.95, initLanternIntensity), 16);
   millLight.position.set(15.6, 2.2, 2.2);
   scene.add(millLight);
   lanternLights.push(millLight);

@@ -186,7 +186,12 @@ export function YearGardenExperience({
     >
       {/* Full-bleed edge-to-edge 3D diorama behind Sidebar, Top Navbar & Header Card */}
       {viewMode === "3d" ? (
-        <div className="pointer-events-auto fixed inset-0 z-0 h-[100dvh] w-[100dvw] bg-[#dff0f7] dark:bg-[#0e1726]">
+        <div
+        className={cn(
+          "pointer-events-auto fixed inset-0 z-0 h-[100dvh] w-[100dvw]",
+          isNightScene ? "bg-[#1b2a40]" : "bg-[#dff0f7]",
+        )}
+      >
           <YearGarden3DCanvas
             beds={data.beds}
             today={data.today}
@@ -208,25 +213,52 @@ export function YearGardenExperience({
       {/* Slim Single-Row Frosted Glass Header Pill (~54px tall, stops blocking sky & cliff!) */}
       <header
         data-garden-glass="true"
-        className="pointer-events-auto relative z-20 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[20px] border border-white/55 bg-[var(--card)]/58 px-4 py-2 shadow-[0_6px_22px_rgba(31,38,135,0.08)] backdrop-blur-xl dark:border-white/12 dark:bg-[#0B1210]/65 dark:backdrop-blur-xl"
+        className={cn(
+          "pointer-events-auto relative z-20 flex w-full max-w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-[20px] border px-3.5 py-2 shadow-[0_6px_22px_rgba(31,38,135,0.08)] backdrop-blur-xl sm:px-4",
+          isNightScene
+            ? "border-white/15 bg-black/50 text-stone-100"
+            : "border-white/55 bg-[var(--card)]/72 text-ink",
+        )}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h1 className="font-heading text-xl font-medium tracking-tight text-ink dark:text-white/95">
+          <h1
+            className={cn(
+              "font-heading text-xl font-medium tracking-tight",
+              isNightScene ? "text-white" : "text-ink",
+            )}
+          >
             Year garden
           </h1>
-          <div className="inline-flex h-[32px] items-center gap-0.5 rounded-full border border-white/45 bg-[var(--card)]/45 px-0.5 dark:border-white/12 dark:bg-white/[0.08] dark:text-white">
+          <div
+            className={cn(
+              "inline-flex h-[32px] items-center gap-0.5 rounded-full border px-0.5",
+              isNightScene
+                ? "border-white/20 bg-white/15 text-white"
+                : "border-white/45 bg-[var(--card)]/55 text-ink",
+            )}
+          >
             <IconButton
               aria-label="Previous year"
               variant="ghost"
               onClick={() => router.push(`${routeBase}?year=${data.year - 1}`)}
-              className="h-7 w-7 min-h-0 rounded-full p-0 dark:text-white/80 dark:hover:bg-white/10 dark:hover:text-white"
+              className={cn(
+                "h-7 w-7 min-h-0 rounded-full p-0",
+                isNightScene
+                  ? "text-white hover:bg-white/15 hover:text-white"
+                  : "text-ink/80 hover:text-ink",
+              )}
               icon={
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
                   <path d="M12.5 5L7.5 10L12.5 15" />
                 </svg>
               }
             />
-            <span className="px-1.5 tabular-nums text-xs font-semibold text-ink dark:text-white">
+            <span
+              className={cn(
+                "px-1.5 tabular-nums text-xs font-semibold",
+                isNightScene ? "text-white" : "text-ink",
+              )}
+            >
               {data.year}
             </span>
             <IconButton
@@ -234,7 +266,12 @@ export function YearGardenExperience({
               variant="ghost"
               disabled={data.year >= data.currentYear}
               onClick={() => router.push(`${routeBase}?year=${data.year + 1}`)}
-              className="h-7 w-7 min-h-0 rounded-full p-0 dark:text-white/80 dark:hover:bg-white/10 dark:hover:text-white"
+              className={cn(
+                "h-7 w-7 min-h-0 rounded-full p-0",
+                isNightScene
+                  ? "text-white hover:bg-white/15 hover:text-white disabled:text-white/40"
+                  : "text-ink/80 hover:text-ink",
+              )}
               icon={
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
                   <path d="M7.5 5L12.5 10L7.5 15" />
@@ -242,14 +279,19 @@ export function YearGardenExperience({
               }
             />
           </div>
-          <span className="hidden items-center gap-1.5 tabular-nums text-[11px] text-ink/75 dark:text-white/60 laptop:inline-flex">
-            <span><strong className="text-ink dark:text-white/95">{data.totalHabitsDone + data.totalTasksDone}</strong> finished</span>
+          <span
+            className={cn(
+              "hidden items-center gap-1.5 tabular-nums text-[11px] laptop:inline-flex",
+              isNightScene ? "text-white/75" : "text-ink/75",
+            )}
+          >
+            <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.totalHabitsDone + data.totalTasksDone}</strong> finished</span>
             <span aria-hidden="true">·</span>
-            <span><strong className="text-ink dark:text-white/95">{plantedDays}</strong> planted</span>
+            <span><strong className={isNightScene ? "text-white" : "text-ink"}>{plantedDays}</strong> planted</span>
             <span aria-hidden="true">·</span>
-            <span><strong className="text-ink dark:text-white/95">{data.flowerDays}</strong> bloom</span>
+            <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.flowerDays}</strong> bloom</span>
             <span aria-hidden="true">·</span>
-            <span><strong className="text-ink dark:text-white/95">{data.streaks?.bestStreak ?? 0}</strong> streak</span>
+            <span><strong className={isNightScene ? "text-white" : "text-ink"}>{data.streaks?.bestStreak ?? 0}</strong> streak</span>
           </span>
         </div>
 
@@ -257,7 +299,10 @@ export function YearGardenExperience({
           <div
             role="group"
             aria-label="Garden view mode"
-            className="inline-flex rounded-full bg-divider/40 p-0.5 dark:bg-white/[0.06]"
+            className={cn(
+              "inline-flex rounded-full p-0.5",
+              isNightScene ? "border border-white/15 bg-white/12" : "bg-divider/40",
+            )}
           >
             {(
               [
@@ -272,10 +317,12 @@ export function YearGardenExperience({
                 disabled={opt.id === "3d" && !webGLReady}
                 onClick={() => setViewMode(opt.id)}
                 className={cn(
-                  "min-h-[30px] rounded-full px-2.5 text-[11px] font-semibold transition cursor-pointer disabled:opacity-45",
+                  "min-h-[30px] rounded-full px-2.5 text-[11px] font-medium transition cursor-pointer disabled:opacity-45",
                   viewMode === opt.id
-                    ? "bg-[var(--glass-pill-active)] text-ink shadow-xs dark:bg-white/18 dark:text-white"
-                    : "text-ink/75 hover:text-ink dark:text-white/65 dark:hover:text-white",
+                    ? "bg-white text-stone-900 shadow-xs"
+                    : isNightScene
+                      ? "text-white/80 hover:text-white"
+                      : "text-ink/75 hover:text-ink",
                 )}
               >
                 {opt.label}
@@ -286,7 +333,12 @@ export function YearGardenExperience({
           <button
             type="button"
             onClick={handleWaterGarden}
-            className="inline-flex min-h-[32px] items-center justify-center rounded-full border border-divider/80 bg-[var(--paper)]/85 px-3 py-1 text-[11px] font-semibold text-ink transition hover:bg-divider/35 dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-white/15 cursor-pointer"
+            className={cn(
+              "inline-flex min-h-[32px] items-center justify-center rounded-full border px-3 py-1 text-[11px] font-semibold transition cursor-pointer",
+              isNightScene
+                ? "border-white/40 bg-stone-100 text-stone-900 hover:bg-white"
+                : "border-divider/80 bg-stone-100 text-stone-900 hover:bg-white",
+            )}
           >
             Water Garden
           </button>
@@ -320,7 +372,7 @@ export function YearGardenExperience({
                 aria-label="Refresh live weather"
                 disabled={weatherLoading}
                 onClick={() => void syncLiveWeather(true)}
-                className="ml-1 rounded-full border border-[var(--divider)] bg-[var(--paper)]/80 px-2 py-0.5 text-[10px] font-semibold hover:border-sage/50 dark:border-white/12 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/15 cursor-pointer disabled:opacity-50"
+                className="ml-1 rounded-full bg-emerald-500/90 px-2 py-0.5 text-[10px] font-semibold text-white transition hover:bg-emerald-500 cursor-pointer disabled:opacity-50"
               >
                 {weatherLoading ? "…" : "Live"}
               </button>
@@ -398,9 +450,17 @@ export function YearGardenExperience({
           {/* Open center stage spacer — user orbits/clicks directly on the full-bleed canvas */}
           <div className="min-h-[340px] flex-1" aria-hidden="true" />
 
-          {/* Bottom-center frosted HUD dock: All | J F M ... D | + − ↺ | Explore | Selfie Point | Auto */}
-          <div data-garden-glass="true" className="pointer-events-auto sticky bottom-20 z-20 mx-auto flex max-w-full items-center gap-1.5 overflow-x-auto rounded-full border border-white/60 bg-[var(--card)]/72 px-2.5 py-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.16)] backdrop-blur-xl scrollbar-none dark:border-white/15 dark:bg-[#0B1210]/70 dark:backdrop-blur-xl dark:text-white/85 tablet:bottom-4">
-            <div className="flex items-center gap-0.5" role="group" aria-label="Jump to month">
+          {/* Bottom-center frosted HUD dock: fits strictly inside mobile width, zero mid-letter clipping */}
+          <div
+            data-garden-glass="true"
+            className={cn(
+              "pointer-events-auto fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-20 flex w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 items-center justify-between gap-1.5 overflow-x-auto no-scrollbar rounded-full border px-2 py-1.5 shadow-[0_8px_28px_rgba(0,0,0,0.22)] backdrop-blur-xl tablet:sticky tablet:bottom-4 tablet:left-auto tablet:mx-auto tablet:w-auto tablet:max-w-full tablet:translate-x-0 tablet:px-2.5",
+              isNightScene
+                ? "border-white/15 bg-black/55 text-stone-100"
+                : "border-white/60 bg-[var(--card)]/78 text-ink",
+            )}
+          >
+            <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Jump to month">
               <button
                 type="button"
                 aria-pressed={selectedMonthIndex === null}
@@ -413,7 +473,9 @@ export function YearGardenExperience({
                   "min-h-[34px] shrink-0 rounded-full px-2.5 text-[11px] font-semibold transition cursor-pointer",
                   selectedMonthIndex === null && !exploreMode
                     ? "bg-[var(--accent-primary)] text-white shadow-xs"
-                    : "text-ink/80 hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white",
+                    : isNightScene
+                      ? "text-white/85 hover:bg-white/15 hover:text-white"
+                      : "text-ink/80 hover:bg-divider/40 hover:text-ink",
                 )}
               >
                 All
@@ -433,7 +495,9 @@ export function YearGardenExperience({
                     "flex h-[34px] w-[28px] shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition cursor-pointer",
                     selectedMonthIndex === idx
                       ? "bg-[var(--accent-primary)] text-white shadow-xs"
-                      : "text-ink/80 hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white",
+                      : isNightScene
+                        ? "text-white/85 hover:bg-white/15 hover:text-white"
+                        : "text-ink/80 hover:bg-divider/40 hover:text-ink",
                   )}
                 >
                   {label.slice(0, 1)}
@@ -441,15 +505,26 @@ export function YearGardenExperience({
               ))}
             </div>
 
-            <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--divider)] dark:bg-white/15" />
+            <span
+              aria-hidden="true"
+              className={cn(
+                "h-5 w-px shrink-0",
+                isNightScene ? "bg-white/20" : "bg-[var(--divider)]",
+              )}
+            />
 
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 aria-label="Zoom in"
                 title="Zoom in"
                 onClick={() => setZoomCommand((z) => ({ seq: z.seq + 1, delta: -1 }))}
-                className="flex h-[34px] w-[32px] items-center justify-center rounded-full text-ink/85 transition hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+                className={cn(
+                  "flex h-[34px] w-[32px] items-center justify-center rounded-full transition cursor-pointer",
+                  isNightScene
+                    ? "text-white/90 hover:bg-white/15 hover:text-white"
+                    : "text-ink/85 hover:bg-divider/40 hover:text-ink",
+                )}
               >
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-4 w-4">
                   <path d="M10 5v10M5 10h10" />
@@ -460,7 +535,12 @@ export function YearGardenExperience({
                 aria-label="Zoom out"
                 title="Zoom out"
                 onClick={() => setZoomCommand((z) => ({ seq: z.seq + 1, delta: 1 }))}
-                className="flex h-[34px] w-[32px] items-center justify-center rounded-full text-ink/85 transition hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+                className={cn(
+                  "flex h-[34px] w-[32px] items-center justify-center rounded-full transition cursor-pointer",
+                  isNightScene
+                    ? "text-white/90 hover:bg-white/15 hover:text-white"
+                    : "text-ink/85 hover:bg-divider/40 hover:text-ink",
+                )}
               >
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-4 w-4">
                   <path d="M5 10h10" />
@@ -476,7 +556,12 @@ export function YearGardenExperience({
                   setCameraMode("orbit");
                   setResetSignal((n) => n + 1);
                 }}
-                className="flex h-[34px] w-[32px] items-center justify-center rounded-full text-ink/85 transition hover:bg-divider/40 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+                className={cn(
+                  "flex h-[34px] w-[32px] items-center justify-center rounded-full transition cursor-pointer",
+                  isNightScene
+                    ? "text-white/90 hover:bg-white/15 hover:text-white"
+                    : "text-ink/85 hover:bg-divider/40 hover:text-ink",
+                )}
               >
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
                   <path d="M4 10a6 6 0 1 1 1.8 4.3" />
@@ -494,10 +579,10 @@ export function YearGardenExperience({
                   });
                 }}
                 className={cn(
-                  "min-h-[34px] rounded-full px-2.5 text-[10px] font-semibold transition cursor-pointer",
+                  "min-h-[34px] whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium transition cursor-pointer",
                   exploreMode
                     ? "bg-[var(--accent-primary)] text-white shadow-xs"
-                    : "border border-[var(--divider)] bg-[var(--paper)]/80 text-ink hover:border-[var(--accent-primary)] dark:border-white/10 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/16",
+                    : "bg-white/90 text-stone-900 shadow-xs hover:bg-white",
                 )}
               >
                 {exploreMode ? "Exit" : "Explore"}
@@ -510,7 +595,7 @@ export function YearGardenExperience({
                   setCameraMode("orbit");
                   setSelfieFocusSignal((n) => n + 1);
                 }}
-                className="min-h-[34px] whitespace-nowrap rounded-full border border-[var(--divider)] bg-[var(--paper)]/80 px-2.5 text-[10px] font-semibold text-ink transition hover:border-[var(--accent-primary)] dark:border-white/10 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/16 cursor-pointer"
+                className="min-h-[34px] whitespace-nowrap rounded-full bg-white/90 px-2.5 text-[11px] font-medium text-stone-900 shadow-xs transition hover:bg-white cursor-pointer"
               >
                 Selfie Point
               </button>
@@ -524,7 +609,7 @@ export function YearGardenExperience({
                     void syncLiveWeather(true);
                   }
                 }}
-                className="min-h-[34px] rounded-full border border-[var(--divider)] bg-[var(--paper)]/80 px-2.5 text-[10px] font-semibold text-ink transition hover:border-[var(--accent-primary)] dark:border-white/10 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/16 cursor-pointer"
+                className="min-h-[34px] whitespace-nowrap rounded-full bg-white/90 px-2.5 text-[11px] font-medium text-stone-900 shadow-xs transition hover:bg-white cursor-pointer"
               >
                 {liveMode ? "Auto" : "Manual"}
               </button>
