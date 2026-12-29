@@ -108,7 +108,7 @@ describe("Smart Guider & Monthly Reset helpers", () => {
 
   it("formats a clean shareable Month Wrapped summary", () => {
     const text = formatWrappedShareText("January 2027", makeData(), 4);
-    expect(text).toContain("TRCKR Month Wrapped · January 2027");
+    expect(text).toContain("Aura Month Wrapped · January 2027");
     expect(text).toContain("Habit score: 82%");
     expect(text).toContain("Rating: 4/5");
   });
