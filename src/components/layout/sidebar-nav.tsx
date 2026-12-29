@@ -30,7 +30,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
           "fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[68px] flex-col items-center justify-between rounded-[24px] border py-4 pb-6 shadow-[0_8px_32px_rgba(31,38,135,0.08)] tablet:flex laptop:hidden",
           isYearGarden
             ? "border-white/15 bg-stone-950/75 text-white backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
-            : "border-white/50 bg-gradient-to-b from-white/25 via-white/55 to-white/82 backdrop-blur-md",
+            : "border-white/50 bg-gradient-to-b from-white/22 via-white/46 via-[56%] to-white/88 backdrop-blur-md",
         )}
       >
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
@@ -112,7 +112,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
           "fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[244px] flex-col justify-between rounded-[24px] border px-3.5 pb-6 pt-5 shadow-[0_8px_32px_rgba(31,38,135,0.08)] laptop:flex",
           isYearGarden
             ? "border-white/15 bg-stone-950/75 text-white backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
-            : "border-white/50 bg-gradient-to-b from-white/25 via-white/55 to-white/82 backdrop-blur-md",
+            : "border-white/50 bg-gradient-to-b from-white/22 via-white/46 via-[56%] to-white/88 backdrop-blur-md",
         )}
       >
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pr-0.5 pb-2">

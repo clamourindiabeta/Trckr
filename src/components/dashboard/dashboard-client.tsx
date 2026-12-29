@@ -368,7 +368,7 @@ export function DashboardClient({
       <div
         aria-hidden="true"
         style={{ height: `${heroHeight}px` }}
-        className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
+        className="pointer-events-none absolute inset-x-0 top-0 z-0 min-h-[340px] overflow-hidden md:min-h-[460px] lg:min-h-[520px] xl:min-h-[540px]"
       >
         <SceneBackdrop
           scene={activeScene}
@@ -382,11 +382,11 @@ export function DashboardClient({
       <section
         ref={heroRef}
         aria-label="Daily scene and greeting"
-        className="relative -mt-[62px] flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-[80px] tablet:min-h-[320px] tablet:pb-12 tablet:pt-[86px] laptop:min-h-[340px] laptop:pb-12 laptop:pt-[90px]"
+        className="relative -mt-[62px] flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-[80px] tablet:pt-[86px] md:min-h-[460px] md:pb-14 lg:min-h-[520px] lg:pb-16 lg:pt-[92px] xl:min-h-[540px]"
       >
 
         {/* Row 2: matches Daily Brief / Bento Grid container edge-for-edge */}
-        <div className="relative z-10 mx-auto mt-2 flex w-full max-w-[1400px] flex-1 flex-col justify-between gap-6 px-3 tablet:px-5 laptop:flex-row laptop:items-start laptop:justify-between laptop:px-6">
+        <div className="relative z-10 mx-auto mt-2 flex w-full max-w-[1400px] flex-1 flex-col justify-between gap-6 px-3 tablet:px-5 laptop:flex-row laptop:items-center laptop:justify-between laptop:px-6">
           {/* Upper Left: Eyebrow + 2-line Fraunces Greeting + Word of Year */}
           <div className="flex max-w-xl flex-col gap-2.5">
             <LiveClockLabel
