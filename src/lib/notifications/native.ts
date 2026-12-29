@@ -125,6 +125,8 @@ export async function scheduleNotification({
             title,
             body,
             channelId: AURA_REMINDERS_CHANNEL_ID,
+            smallIcon: "ic_stat_aura",
+            largeIcon: "ic_aura_large",
             schedule: { at: at ?? new Date(Date.now() + 1000) },
           },
         ],
