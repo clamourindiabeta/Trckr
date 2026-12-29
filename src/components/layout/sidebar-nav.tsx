@@ -19,19 +19,30 @@ export interface SidebarNavProps {
 
 export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
   const pathname = usePathname();
+  const isYearGarden = pathname === "/year-garden" || pathname === "/year";
 
   return (
     <>
       {/* Tablet floating frosted-glass icon rail (600–1023px) */}
       <aside
         aria-label="Primary navigation"
-        className="fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[68px] flex-col items-center justify-between rounded-[24px] border border-white/50 bg-gradient-to-b from-white/25 via-white/55 to-white/82 py-4 pb-6 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-md tablet:flex laptop:hidden"
+        className={cn(
+          "fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[68px] flex-col items-center justify-between rounded-[24px] border py-4 pb-6 shadow-[0_8px_32px_rgba(31,38,135,0.08)] tablet:flex laptop:hidden",
+          isYearGarden
+            ? "border-white/15 bg-stone-950/75 text-white backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
+            : "border-white/50 bg-gradient-to-b from-white/25 via-white/55 to-white/82 backdrop-blur-md",
+        )}
       >
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
           <Link
             href="/dashboard"
             aria-label={`TRCKR ${yearLabel}`}
-            className="mb-3 flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[14px] bg-white/80 font-heading text-sm font-semibold text-[var(--accent-primary)] shadow-sm dark:border dark:border-white/15 dark:bg-white/12 dark:text-white"
+            className={cn(
+              "mb-3 flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[14px] font-heading text-sm font-semibold shadow-sm",
+              isYearGarden
+                ? "border border-white/15 bg-white/15 text-white"
+                : "bg-white/80 text-[var(--accent-primary)]",
+            )}
           >
             {yearLabel.slice(-2)}
           </Link>
@@ -46,16 +57,23 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
                   aria-current={active ? "page" : undefined}
                   className={cn(
                     "relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[14px] transition-[background-color,color,box-shadow] duration-[var(--duration-instant)]",
-                    active
-                      ? "bg-white/80 text-ink shadow-sm dark:border dark:border-white/15 dark:bg-white/12 dark:text-white"
-                      : "text-ink/70 hover:bg-white/45 hover:text-ink dark:text-white/65 dark:hover:bg-white/10 dark:hover:text-white",
+                    isYearGarden
+                      ? active
+                        ? "border border-white/15 bg-white/15 text-white shadow-sm"
+                        : "text-white/75 hover:bg-white/10 hover:text-white"
+                      : active
+                        ? "bg-white/80 text-ink shadow-sm"
+                        : "text-ink/70 hover:bg-white/45 hover:text-ink",
                   )}
                 >
                   <NavIcon name={item.icon} />
                   {active ? (
                     <span
                       aria-hidden="true"
-                      className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]"
+                      className={cn(
+                        "absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full",
+                        isYearGarden ? "bg-emerald-400" : "bg-[var(--accent-primary)]",
+                      )}
                     />
                   ) : null}
                 </Link>
@@ -71,9 +89,13 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
               aria-current={isNavActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
               className={cn(
                 "relative flex h-[44px] w-[44px] items-center justify-center rounded-[14px] transition-[background-color,color,box-shadow] duration-[var(--duration-instant)]",
-                isNavActive(pathname, SETTINGS_NAV_ITEM.href)
-                  ? "bg-white/80 text-ink shadow-sm dark:border dark:border-white/15 dark:bg-white/12 dark:text-white"
-                  : "text-ink/70 hover:bg-white/45 hover:text-ink dark:text-white/65 dark:hover:bg-white/10 dark:hover:text-white",
+                isYearGarden
+                  ? isNavActive(pathname, SETTINGS_NAV_ITEM.href)
+                    ? "border border-white/15 bg-white/15 text-white shadow-sm"
+                    : "text-white/80 hover:bg-white/10 hover:text-white"
+                  : isNavActive(pathname, SETTINGS_NAV_ITEM.href)
+                    ? "bg-white/80 text-ink shadow-sm"
+                    : "text-ink/70 hover:bg-white/45 hover:text-ink",
               )}
             >
               <NavIcon name={SETTINGS_NAV_ITEM.icon} />
@@ -85,17 +107,32 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
       {/* Laptop & Wide floating frosted-glass overlay sidebar (1024px+) */}
       <aside
         aria-label="Primary navigation"
-        className="fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[244px] flex-col justify-between rounded-[24px] border border-white/50 bg-gradient-to-b from-white/25 via-white/55 to-white/82 px-3.5 pb-6 pt-5 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-md laptop:flex"
+        className={cn(
+          "fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[244px] flex-col justify-between rounded-[24px] border px-3.5 pb-6 pt-5 shadow-[0_8px_32px_rgba(31,38,135,0.08)] laptop:flex",
+          isYearGarden
+            ? "border-white/15 bg-stone-950/75 text-white backdrop-blur-xl shadow-[0_12px_36px_rgba(0,0,0,0.45)]"
+            : "border-white/50 bg-gradient-to-b from-white/25 via-white/55 to-white/82 backdrop-blur-md",
+        )}
       >
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pr-0.5 pb-2">
           <Link
             href="/dashboard"
             className="flex shrink-0 flex-col gap-0.5 px-3 py-1"
           >
-            <span className="font-heading text-[32px] font-medium leading-none tracking-tight text-ink dark:text-white/95">
+            <span
+              className={cn(
+                "font-heading text-[32px] font-medium leading-none tracking-tight",
+                isYearGarden ? "text-white" : "text-ink",
+              )}
+            >
               {yearLabel}
             </span>
-            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-ink/65 dark:text-white/60">
+            <span
+              className={cn(
+                "text-[11px] font-semibold uppercase tracking-[0.18em]",
+                isYearGarden ? "text-white/65" : "text-ink/65",
+              )}
+            >
               {wordOfYear?.trim() ? wordOfYear.trim() : "TRCKR"}
             </span>
           </Link>
@@ -103,7 +140,12 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
           <nav className="flex flex-col gap-4">
             {NAV_GROUPS.map((group) => (
               <div key={group.id} className="flex flex-col gap-1">
-                <span className="px-3 pb-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink/50 dark:text-white/40">
+                <span
+                  className={cn(
+                    "px-3 pb-0.5 text-[11px] font-semibold uppercase tracking-[0.12em]",
+                    isYearGarden ? "text-white/45" : "text-ink/50",
+                  )}
+                >
                   {group.label}
                 </span>
                 {group.items.map((item) => {
@@ -116,9 +158,13 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
                       aria-current={active ? "page" : undefined}
                       className={cn(
                         "flex min-h-[42px] items-center justify-between gap-3 rounded-[14px] px-3.5 text-sm font-medium transition-[background-color,color,box-shadow] duration-[var(--duration-instant)]",
-                        active
-                          ? "bg-white/80 text-ink shadow-sm dark:border dark:border-white/15 dark:bg-white/12 dark:text-white"
-                          : "text-ink/80 hover:bg-white/45 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white",
+                        isYearGarden
+                          ? active
+                            ? "border border-white/15 bg-white/15 text-white shadow-sm"
+                            : "text-white/75 hover:bg-white/10 hover:text-white"
+                          : active
+                            ? "bg-white/80 text-ink shadow-sm"
+                            : "text-ink/80 hover:bg-white/45 hover:text-ink",
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-3">
@@ -126,7 +172,13 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
                           name={item.icon}
                           className={cn(
                             "h-[18px] w-[18px] shrink-0",
-                            active ? "text-[var(--accent-primary)]" : "text-ink/70 dark:text-white/60",
+                            isYearGarden
+                              ? active
+                                ? "text-white"
+                                : "text-white/75"
+                              : active
+                                ? "text-[var(--accent-primary)]"
+                                : "text-ink/70",
                           )}
                         />
                         <span className="truncate">{item.label}</span>
@@ -134,7 +186,10 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
                       {active ? (
                         <span
                           aria-hidden="true"
-                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-primary)]"
+                          className={cn(
+                            "h-1.5 w-1.5 shrink-0 rounded-full",
+                            isYearGarden ? "bg-emerald-400" : "bg-[var(--accent-primary)]",
+                          )}
                         />
                       ) : null}
                     </Link>
@@ -145,15 +200,24 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
           </nav>
         </div>
 
-        <div className="shrink-0 border-t border-white/45 pt-3 dark:border-white/10">
+        <div
+          className={cn(
+            "shrink-0 border-t pt-3",
+            isYearGarden ? "border-white/15" : "border-white/45",
+          )}
+        >
           <Link
             href={SETTINGS_NAV_ITEM.href}
             aria-current={isNavActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
             className={cn(
               "flex min-h-[44px] items-center justify-between gap-3 rounded-[14px] px-3.5 text-sm font-medium transition-[background-color,color,box-shadow] duration-[var(--duration-instant)]",
-              isNavActive(pathname, SETTINGS_NAV_ITEM.href)
-                ? "bg-white/80 text-ink shadow-sm dark:border dark:border-white/15 dark:bg-white/12 dark:text-white"
-                : "text-ink/80 hover:bg-white/45 hover:text-ink dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white",
+              isYearGarden
+                ? isNavActive(pathname, SETTINGS_NAV_ITEM.href)
+                  ? "border border-white/15 bg-white/15 text-white shadow-sm"
+                  : "text-white/80 hover:bg-white/10 hover:text-white"
+                : isNavActive(pathname, SETTINGS_NAV_ITEM.href)
+                  ? "bg-white/80 text-ink shadow-sm"
+                  : "text-ink/80 hover:bg-white/45 hover:text-ink",
             )}
           >
             <span className="flex min-w-0 items-center gap-3">
@@ -161,9 +225,13 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
                 name={SETTINGS_NAV_ITEM.icon}
                 className={cn(
                   "h-[18px] w-[18px] shrink-0",
-                  isNavActive(pathname, SETTINGS_NAV_ITEM.href)
-                    ? "text-[var(--accent-primary)]"
-                    : "text-ink/70 dark:text-white/60",
+                  isYearGarden
+                    ? isNavActive(pathname, SETTINGS_NAV_ITEM.href)
+                      ? "text-white"
+                      : "text-white/80"
+                    : isNavActive(pathname, SETTINGS_NAV_ITEM.href)
+                      ? "text-[var(--accent-primary)]"
+                      : "text-ink/70",
                 )}
               />
               <span className="truncate">{SETTINGS_NAV_ITEM.label}</span>
@@ -171,7 +239,10 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
             {isNavActive(pathname, SETTINGS_NAV_ITEM.href) ? (
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent-primary)]"
+                className={cn(
+                  "h-1.5 w-1.5 shrink-0 rounded-full",
+                  isYearGarden ? "bg-emerald-400" : "bg-[var(--accent-primary)]",
+                )}
               />
             ) : null}
           </Link>

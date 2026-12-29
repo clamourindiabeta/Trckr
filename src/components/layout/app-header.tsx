@@ -81,21 +81,40 @@ export function AppHeader({
           isDashboard
             ? "sticky top-3 ml-auto mr-3 mt-3 w-fit justify-end bg-transparent tablet:mr-6 laptop:mr-10"
             : isYearGarden
-              ? "sticky top-3 mx-3 mt-3 h-14 rounded-[20px] border border-white/50 bg-white/75 px-3 shadow-[var(--shadow-1)] backdrop-blur-xl sm:px-4 tablet:mx-4"
+              ? "sticky top-3 mx-3 mt-3 h-14 rounded-[20px] border border-white/15 bg-stone-950/75 px-3 text-white shadow-[0_6px_22px_rgba(0,0,0,0.32)] backdrop-blur-xl sm:px-4 tablet:mx-4"
               : "sticky top-3 mx-3 mt-3 h-14 rounded-[20px] border border-[var(--divider)] bg-white/82 px-3 shadow-[var(--shadow-1)] backdrop-blur-md sm:px-4 tablet:mx-4",
         )}
       >
         {/* LEFT ZONE — Context Breadcrumb & Date Pill (no mobile hamburger) */}
         {!isDashboard ? (
           <div className="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
-            <span className="hidden shrink-0 rounded-full border border-transparent bg-[var(--paper)] px-2 py-0.5 text-[10px] font-semibold tracking-[0.14em] text-[var(--muted)] wide:inline-flex">
+            <span
+              className={cn(
+                "hidden shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-[0.14em] wide:inline-flex",
+                isYearGarden
+                  ? "border-white/15 bg-white/10 text-white/75"
+                  : "border-transparent bg-[var(--paper)] text-[var(--muted)]",
+              )}
+            >
               {sectionLabel}
             </span>
-            <span className="truncate font-heading text-sm font-medium text-[var(--ink)] tablet:text-[15px]">
+            <span
+              className={cn(
+                "truncate font-heading text-sm font-medium tablet:text-[15px]",
+                isYearGarden ? "text-white" : "text-[var(--ink)]",
+              )}
+            >
               {pageTitle}
             </span>
             {!hideDatePill ? (
-              <span className="hidden shrink-0 items-center rounded-full border border-[var(--divider)]/70 bg-[var(--paper)]/75 px-2.5 py-0.5 tabular-nums text-[11px] font-medium text-[var(--muted)] wide:inline-flex">
+              <span
+                className={cn(
+                  "hidden shrink-0 items-center rounded-full border px-2.5 py-0.5 tabular-nums text-[11px] font-medium wide:inline-flex",
+                  isYearGarden
+                    ? "border-white/15 bg-white/10 text-white/80"
+                    : "border-[var(--divider)]/70 bg-[var(--paper)]/75 text-[var(--muted)]",
+                )}
+              >
                 {formattedDate}
               </span>
             ) : null}
@@ -110,7 +129,12 @@ export function AppHeader({
             type="button"
             onClick={openSearch}
             aria-label="Open command search (Command K)"
-            className="hidden h-10 min-w-0 flex-1 max-w-xs items-center justify-between gap-2 rounded-full border border-[var(--divider)]/80 bg-[var(--paper)]/80 px-3 text-left text-xs text-[var(--muted)] transition hover:border-[var(--accent-secondary)] hover:text-[var(--ink)] dark:border-white/12 dark:bg-white/[0.06] dark:text-white/60 dark:hover:border-white/25 dark:hover:text-white/90 tablet:flex cursor-pointer"
+            className={cn(
+              "hidden h-10 min-w-0 flex-1 max-w-xs items-center justify-between gap-2 rounded-full border px-3 text-left text-xs transition tablet:flex cursor-pointer",
+              isYearGarden
+                ? "border-white/15 bg-white/10 text-white/75 hover:border-white/30 hover:text-white"
+                : "border-[var(--divider)]/80 bg-[var(--paper)]/80 text-[var(--muted)] hover:border-[var(--accent-secondary)] hover:text-[var(--ink)]",
+            )}
           >
             <span className="inline-flex min-w-0 items-center gap-2">
               <svg
@@ -127,7 +151,14 @@ export function AppHeader({
               </svg>
               <span className="truncate">Search tasks, habits, notes...</span>
             </span>
-            <kbd className="shrink-0 rounded-md border border-[var(--divider)] bg-[var(--card)] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[var(--muted)] dark:border-white/10 dark:bg-white/10 dark:text-white/70">
+            <kbd
+              className={cn(
+                "shrink-0 rounded-md border px-1.5 py-0.5 font-sans text-[10px] font-semibold",
+                isYearGarden
+                  ? "border-white/15 bg-white/12 text-white/80"
+                  : "border-[var(--divider)] bg-[var(--card)] text-[var(--muted)]",
+              )}
+            >
               ⌘K
             </kbd>
           </button>
@@ -147,7 +178,12 @@ export function AppHeader({
               type="button"
               onClick={openSearch}
               aria-label="Search"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--ink)] transition hover:bg-[var(--divider)]/40 tablet:hidden cursor-pointer"
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition tablet:hidden cursor-pointer",
+                isYearGarden
+                  ? "text-white/90 hover:bg-white/10"
+                  : "text-[var(--ink)] hover:bg-[var(--divider)]/40",
+              )}
             >
               <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" className="h-4 w-4">
                 <circle cx="9" cy="9" r="5.5" />
@@ -172,7 +208,12 @@ export function AppHeader({
           <Link
             href="/settings#settings-notifications"
             aria-label="Notifications settings"
-            className="relative flex h-10 w-10 items-center justify-center rounded-full text-[var(--ink)] transition hover:bg-[var(--divider)]/40"
+            className={cn(
+              "relative flex h-10 w-10 items-center justify-center rounded-full transition",
+              isYearGarden
+                ? "text-white/90 hover:bg-white/10"
+                : "text-[var(--ink)] hover:bg-[var(--divider)]/40",
+            )}
           >
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
               <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -191,13 +232,23 @@ export function AppHeader({
               <button
                 type="button"
                 aria-label="Open profile menu"
-                className="flex min-h-[40px] items-center gap-2 rounded-full border border-transparent px-1.5 transition hover:bg-[var(--divider)]/40 dark:border-white/10 dark:bg-white/[0.08] dark:text-white/85 dark:hover:bg-white/14 cursor-pointer"
+                className={cn(
+                  "flex min-h-[40px] items-center gap-2 rounded-full border border-transparent px-1.5 transition cursor-pointer",
+                  isYearGarden
+                    ? "text-white/85 hover:bg-white/10"
+                    : "hover:bg-[var(--divider)]/40",
+                )}
                 {...props}
               >
                 <span className="rounded-full ring-2 ring-[var(--accent-secondary)]/50">
                   <Avatar name={displayName ?? email} src={avatarUrl} size="sm" />
                 </span>
-                <span className="hidden max-w-[110px] truncate text-xs font-semibold text-[var(--ink)] dark:text-white/90 laptop:inline">
+                <span
+                  className={cn(
+                    "hidden max-w-[110px] truncate text-xs font-semibold laptop:inline",
+                    isYearGarden ? "text-white/85" : "text-[var(--ink)]",
+                  )}
+                >
                   {displayName ?? "Account"}
                 </span>
               </button>
