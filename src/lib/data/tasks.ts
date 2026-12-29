@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createClient } from "@/lib/data/supabase/server";
 import { getToday, parseCalendarDate } from "@/lib/dates";
 import { isValidUuid } from "@/lib/validations/habit";
@@ -6,7 +7,7 @@ import type { CalendarDate } from "@/types/date";
 import { TODO_SELECT_COLUMNS, type Todo } from "@/types/task";
 
 /** Authoritative user-local today via Postgres `rpc('my_today')` (never `toISOString()`). */
-export async function getAuthoritativeToday(
+export const getAuthoritativeToday = cache(async function getAuthoritativeToday(
   fallbackTimeZone?: string | null,
 ): Promise<CalendarDate> {
   const supabase = await createClient();
@@ -16,7 +17,7 @@ export async function getAuthoritativeToday(
     if (parsed) return parsed;
   }
   return getToday(fallbackTimeZone);
-}
+});
 
 export async function listTodos(): Promise<{
   todos: Todo[];

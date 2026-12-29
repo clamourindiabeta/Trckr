@@ -24,7 +24,10 @@ import {
 } from "@/lib/year-garden/weather";
 import type { SupportedDateFormat } from "@/types/date";
 import type { GardenDayCell, YearGardenData } from "@/types/year-garden";
-import { YearGardenClient } from "./year-garden-client";
+const YearGardenClient = dynamic(
+  () => import("./year-garden-client").then((m) => m.YearGardenClient),
+  { ssr: false },
+);
 
 const YearGarden3DCanvas = dynamic(
   () => import("./year-garden-3d-canvas").then((m) => m.YearGarden3DCanvas),

@@ -17,13 +17,13 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
   const justSaved = params.saved === "1";
   const rawDate = typeof params.date === "string" ? params.date : undefined;
 
-  const [{ todos, error }, { profile }] = await Promise.all([
+  const [{ todos, error }, { profile }, today] = await Promise.all([
     listTodos(),
     getCurrentProfile(),
+    getAuthoritativeToday(),
   ]);
 
   const timeZone = profile?.timezone ?? "UTC";
-  const today = await getAuthoritativeToday(timeZone);
   const selectedDate = parseCalendarDate(rawDate) ?? today;
   const dateFormat = (profile?.date_format ?? "DD/MM/YYYY") as SupportedDateFormat;
   const defaultPriority = (profile?.default_priority ?? "normal") as PriorityLevel;

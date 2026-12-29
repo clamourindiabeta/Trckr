@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
@@ -36,11 +37,18 @@ import {
   FairyLightsGarland,
   VisionPresetArtwork,
 } from "./vision-artwork";
-import {
-  VisionGoalLinkModal,
-  VisionNoteModal,
-  VisionPhotoModal,
-} from "./vision-modals";
+const VisionPhotoModal = dynamic(
+  () => import("./vision-modals").then((m) => m.VisionPhotoModal),
+  { ssr: false },
+);
+const VisionNoteModal = dynamic(
+  () => import("./vision-modals").then((m) => m.VisionNoteModal),
+  { ssr: false },
+);
+const VisionGoalLinkModal = dynamic(
+  () => import("./vision-modals").then((m) => m.VisionGoalLinkModal),
+  { ssr: false },
+);
 
 export interface VisionClientProps {
   data: VisionBoardPageData;
@@ -1002,6 +1010,8 @@ export function VisionClient({ data }: VisionClientProps) {
                           <img
                             src={entry.imageUrl}
                             alt={meta.alt || entry.item.caption || "Vision board photo"}
+                            loading="lazy"
+                            decoding="async"
                             draggable={false}
                             className="h-full w-full object-cover"
                           />
@@ -1046,41 +1056,47 @@ export function VisionClient({ data }: VisionClientProps) {
         )}
       </section>
 
-      <VisionPhotoModal
-        key={`vision-photo-${photoModalKey}`}
-        open={photoModalOpen}
-        editing={editingItem}
-        goals={data.goals}
-        onClose={() => setPhotoModalOpen(false)}
-        onSaved={(message) => {
-          show({ message, tone: "success" });
-          router.refresh();
-        }}
-        onDelete={handleDelete}
-      />
+      {photoModalOpen ? (
+        <VisionPhotoModal
+          key={`vision-photo-${photoModalKey}`}
+          open={photoModalOpen}
+          editing={editingItem}
+          goals={data.goals}
+          onClose={() => setPhotoModalOpen(false)}
+          onSaved={(message) => {
+            show({ message, tone: "success" });
+            router.refresh();
+          }}
+          onDelete={handleDelete}
+        />
+      ) : null}
 
-      <VisionNoteModal
-        key={`vision-note-${noteModalKey}`}
-        open={noteModalOpen}
-        goals={data.goals}
-        onClose={() => setNoteModalOpen(false)}
-        onSaved={(message) => {
-          show({ message, tone: "success" });
-          router.refresh();
-        }}
-      />
+      {noteModalOpen ? (
+        <VisionNoteModal
+          key={`vision-note-${noteModalKey}`}
+          open={noteModalOpen}
+          goals={data.goals}
+          onClose={() => setNoteModalOpen(false)}
+          onSaved={(message) => {
+            show({ message, tone: "success" });
+            router.refresh();
+          }}
+        />
+      ) : null}
 
-      <VisionGoalLinkModal
-        key="vision-goal-link"
-        open={goalModalOpen}
-        items={visibleItems}
-        goals={data.goals}
-        onClose={() => setGoalModalOpen(false)}
-        onUpdated={(message) => {
-          show({ message, tone: "success" });
-          router.refresh();
-        }}
-      />
+      {goalModalOpen ? (
+        <VisionGoalLinkModal
+          key="vision-goal-link"
+          open={goalModalOpen}
+          items={visibleItems}
+          goals={data.goals}
+          onClose={() => setGoalModalOpen(false)}
+          onUpdated={(message) => {
+            show({ message, tone: "success" });
+            router.refresh();
+          }}
+        />
+      ) : null}
 
       {/* Long-press / right-click action sheet for vision clips */}
       <Dialog

@@ -14,11 +14,11 @@ interface NewTaskPageProps {
 export default async function NewTaskPage({ searchParams }: NewTaskPageProps) {
   const params = await searchParams;
   const rawDate = typeof params.date === "string" ? params.date : undefined;
-  const [{ profile }, goalOptions] = await Promise.all([
+  const [{ profile }, goalOptions, today] = await Promise.all([
     getCurrentProfile(),
     listActiveGoalOptions(),
+    getAuthoritativeToday(),
   ]);
-  const today = await getAuthoritativeToday(profile?.timezone);
   const defaultDueDate = parseCalendarDate(rawDate) ?? today;
   const defaultPriority = profile?.default_priority ?? "normal";
 

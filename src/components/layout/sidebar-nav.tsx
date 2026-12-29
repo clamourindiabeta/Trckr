@@ -85,6 +85,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
           <Tooltip content={SETTINGS_NAV_ITEM.label}>
             <Link
               href={SETTINGS_NAV_ITEM.href}
+              prefetch={true}
               aria-label={SETTINGS_NAV_ITEM.label}
               aria-current={isNavActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
               className={cn(
@@ -208,6 +209,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
         >
           <Link
             href={SETTINGS_NAV_ITEM.href}
+            prefetch={true}
             aria-current={isNavActive(pathname, SETTINGS_NAV_ITEM.href) ? "page" : undefined}
             className={cn(
               "flex min-h-[44px] items-center justify-between gap-3 rounded-[14px] px-3.5 text-sm font-medium transition-[background-color,color,box-shadow] duration-[var(--duration-instant)]",

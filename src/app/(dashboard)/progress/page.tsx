@@ -20,7 +20,10 @@ export default async function ProgressPage({ searchParams }: ProgressPageProps) 
   const period = isProgressPeriod(rawPeriod) ? rawPeriod : "month";
   const anchorDate = parseCalendarDate(rawDate) ?? undefined;
 
-  const result = await getProgressData(period, anchorDate);
+  const [result, preloadedHeatmap] = await Promise.all([
+    getProgressData(period, anchorDate),
+    anchorDate ? getProgressHeatmapData(anchorDate) : Promise.resolve(null),
+  ]);
 
   if (!result.ok) {
     if (result.reason === "unauthenticated") redirect("/sign-in");
@@ -38,7 +41,8 @@ export default async function ProgressPage({ searchParams }: ProgressPageProps) 
     );
   }
 
-  const heatmap = await getProgressHeatmapData(result.data.today);
+  const heatmap =
+    preloadedHeatmap ?? (await getProgressHeatmapData(result.data.today));
 
   return (
     <PageContainer size="wide">

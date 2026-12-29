@@ -18,15 +18,17 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
   const justSaved = params.saved === "1";
   const rawDate = typeof params.date === "string" ? params.date : undefined;
 
-  const { profile } = await getCurrentProfile();
+  const [{ profile }, today, listResult] = await Promise.all([
+    getCurrentProfile(),
+    getAuthoritativeToday(),
+    listHabits(),
+  ]);
   const timeZone = profile?.timezone ?? "UTC";
-  const today = await getAuthoritativeToday(timeZone);
   const selectedDate = parseCalendarDate(rawDate) ?? today;
   const dateFormat = (profile?.date_format ?? "DD/MM/YYYY") as SupportedDateFormat;
 
-  const [dailyResult, listResult, stats] = await Promise.all([
+  const [dailyResult, stats] = await Promise.all([
     getDailyHabits(selectedDate, timeZone),
-    listHabits(),
     getHabitsPageStats(selectedDate, today),
   ]);
 

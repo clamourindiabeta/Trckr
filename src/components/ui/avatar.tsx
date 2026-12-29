@@ -33,6 +33,7 @@ export function Avatar({ name, src, size = "md", className }: AvatarProps) {
       <img
         src={src}
         alt={name ? `${name} avatar` : "User avatar"}
+        decoding="async"
         className={cn(
           "shrink-0 rounded-full border border-divider object-cover",
           SIZE_CLASSES[size],

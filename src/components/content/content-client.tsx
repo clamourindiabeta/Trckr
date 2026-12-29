@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type DragEvent, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
@@ -51,8 +52,14 @@ import {
   RecommendationIcon,
   SparkleIcon,
 } from "./content-icons";
-import { ContentSheet } from "./content-sheet";
-import { ContentTopicsDialog } from "./content-topics-dialog";
+const ContentSheet = dynamic(
+  () => import("./content-sheet").then((m) => m.ContentSheet),
+  { ssr: false },
+);
+const ContentTopicsDialog = dynamic(
+  () => import("./content-topics-dialog").then((m) => m.ContentTopicsDialog),
+  { ssr: false },
+);
 
 export interface ContentClientProps {
   initialPosts: ContentPost[];
@@ -1180,36 +1187,40 @@ export function ContentClient({
         </div>
       </section>
 
-      <ContentSheet
-        key={`content-sheet-${sheetKey}`}
-        open={sheetOpen}
-        onClose={() => setSheetOpen(false)}
-        editingPost={editingPost}
-        defaultPublishDate={prefillDate}
-        onSaved={(message, savedPost) => {
-          setPosts((prev) => {
-            const exists = prev.some((p) => p.id === savedPost.id);
-            return exists
-              ? prev.map((p) => (p.id === savedPost.id ? savedPost : p))
-              : [savedPost, ...prev];
-          });
-          show({ message, tone: "success" });
-          router.refresh();
-        }}
-        onDelete={handleDelete}
-      />
+      {sheetOpen ? (
+        <ContentSheet
+          key={`content-sheet-${sheetKey}`}
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          editingPost={editingPost}
+          defaultPublishDate={prefillDate}
+          onSaved={(message, savedPost) => {
+            setPosts((prev) => {
+              const exists = prev.some((p) => p.id === savedPost.id);
+              return exists
+                ? prev.map((p) => (p.id === savedPost.id ? savedPost : p))
+                : [savedPost, ...prev];
+            });
+            show({ message, tone: "success" });
+            router.refresh();
+          }}
+          onDelete={handleDelete}
+        />
+      ) : null}
 
-      <ContentTopicsDialog
-        key={`content-topics-${topicsKey}`}
-        open={topicsOpen}
-        initialTopics={topics}
-        onClose={() => setTopicsOpen(false)}
-        onSaved={(nextTopics) => {
-          setTopics(nextTopics);
-          show({ message: "Updated your content topics.", tone: "success" });
-          void refreshRecommendations(recSeed + 1, nextTopics);
-        }}
-      />
+      {topicsOpen ? (
+        <ContentTopicsDialog
+          key={`content-topics-${topicsKey}`}
+          open={topicsOpen}
+          initialTopics={topics}
+          onClose={() => setTopicsOpen(false)}
+          onSaved={(nextTopics) => {
+            setTopics(nextTopics);
+            show({ message: "Updated your content topics.", tone: "success" });
+            void refreshRecommendations(recSeed + 1, nextTopics);
+          }}
+        />
+      ) : null}
 
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
     </div>
