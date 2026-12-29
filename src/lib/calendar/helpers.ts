@@ -173,6 +173,14 @@ export function formatEventTimeLabel(
   return end ? `${start} – ${end}` : start;
 }
 
+export function formatMonthName(year: number, month: number): string {
+  const utc = new Date(Date.UTC(year, month - 1, 1));
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    timeZone: "UTC",
+  }).format(utc);
+}
+
 export function formatMonthYearTitle(year: number, month: number): string {
   const utc = new Date(Date.UTC(year, month - 1, 1));
   return new Intl.DateTimeFormat("en-US", {

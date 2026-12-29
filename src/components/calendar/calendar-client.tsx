@@ -74,8 +74,8 @@ export function CalendarClient({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const [dialogKey, setDialogKey] = useState(0);
-  const [showFestivals, setShowFestivals] = useState(true);
-  const [festivalFilter, setFestivalFilter] = useState<FestivalFilter>("all");
+  const showFestivals = true;
+  const festivalFilter: FestivalFilter = "all";
 
   if (anchorDate !== prevAnchor) {
     setPrevAnchor(anchorDate);
@@ -303,7 +303,7 @@ export function CalendarClient({
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-6">
       <SeasonalCalendarBanner
         anchorDate={anchorDate}
         today={today}
@@ -312,12 +312,9 @@ export function CalendarClient({
         view={view}
         selectedDate={selectedDate}
         events={data.events}
-        showFestivals={showFestivals}
         festivalFilter={festivalFilter}
         onNavigate={navigate}
         onAddEvent={openCreateDialog}
-        onToggleFestivals={() => setShowFestivals((prev) => !prev)}
-        onChangeFestivalFilter={setFestivalFilter}
       />
 
       {data.errors.length > 0 ? (
