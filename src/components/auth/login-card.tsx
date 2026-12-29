@@ -1,5 +1,7 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
+import { SocialLogin } from "@capgo/capacitor-social-login";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
@@ -20,6 +22,16 @@ export interface LoginCardProps {
   initialMode?: AuthMode;
   /** Kept optional for backwards compatibility with existing route callers. */
   hasLocalVideo?: boolean;
+}
+
+let socialLoginInitialized = false;
+
+function isGoogleSignInCancelled(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const maybeErr = err as { code?: unknown; message?: unknown };
+  if (maybeErr.code === "USER_CANCELLED") return true;
+  if (typeof maybeErr.message === "string" && /cancel/i.test(maybeErr.message)) return true;
+  return false;
 }
 
 const INPUT_CLASS =
@@ -294,6 +306,54 @@ export function LoginCard({
     setGoogleLoading(true);
     try {
       const supabase = createClient();
+
+      if (Capacitor.isNativePlatform()) {
+        const webClientId = process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim();
+        if (!webClientId) {
+          setFormError("Native Google Sign-In is not configured yet.");
+          setGoogleLoading(false);
+          return;
+        }
+
+        if (!socialLoginInitialized) {
+          await SocialLogin.initialize({
+            google: {
+              webClientId,
+              mode: "online",
+            },
+          });
+          socialLoginInitialized = true;
+        }
+
+        const res = await SocialLogin.login({
+          provider: "google",
+          options: {
+            scopes: ["email", "profile"],
+          },
+        });
+
+        const idToken = res.result.responseType === "online" ? res.result.idToken : null;
+        if (!idToken) {
+          setFormError("Google did not return an ID token. Please try again.");
+          setGoogleLoading(false);
+          return;
+        }
+
+        const { error } = await supabase.auth.signInWithIdToken({
+          provider: "google",
+          token: idToken,
+        });
+        if (error) {
+          setFormError(mapAuthError(error));
+          setGoogleLoading(false);
+          return;
+        }
+
+        router.replace(destination);
+        router.refresh();
+        return;
+      }
+
       const callbackUrl = `${window.location.origin}/auth/callback?next=${encodeURIComponent(destination)}`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -306,7 +366,11 @@ export function LoginCard({
         setGoogleLoading(false);
       }
     } catch (err) {
-      setFormError(mapAuthError(err));
+      if (Capacitor.isNativePlatform() && isGoogleSignInCancelled(err)) {
+        setFormError("Google sign-in was cancelled.");
+      } else {
+        setFormError(mapAuthError(err));
+      }
       setGoogleLoading(false);
     }
   };
