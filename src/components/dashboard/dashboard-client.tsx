@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DailyBriefCard } from "@/components/ai/daily-brief-card";
 import { ActivityHeatmap } from "@/components/progress/contribution-heatmap";
 import { useQuickAdd } from "@/components/quick-add/quick-add-context";
@@ -219,6 +219,21 @@ export function DashboardClient({
   const [pendingHabits, setPendingHabits] = useState<Set<string>>(new Set());
   const [pendingTasks, setPendingTasks] = useState<Set<string>>(new Set());
   const [actionError, setActionError] = useState<string | null>(null);
+  const heroRef = useRef<HTMLElement>(null);
+  const [heroHeight, setHeroHeight] = useState<number>(340);
+
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el) return;
+    const sync = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) setHeroHeight(h);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   if (data.habitsToday !== prevHabits) {
     setPrevHabits(data.habitsToday);
@@ -349,10 +364,11 @@ export function DashboardClient({
 
   return (
     <div className="flex w-full flex-col">
-      {/* ATMOSPHERIC SCENE HEADER (aligned clear of floating sidebar on tablet/desktop) */}
-      <section
-        aria-label="Daily scene and greeting"
-        className="relative -mt-[64px] flex min-h-[340px] flex-col justify-between gap-5 overflow-hidden pb-14 pt-[80px] tablet:min-h-[320px] tablet:rounded-b-[28px] tablet:pb-10 tablet:pt-[86px] laptop:min-h-[340px] laptop:pb-10 laptop:pt-[90px]"
+      {/* SINGLE FULL-BLEED HERO BACKDROP (edge-to-edge behind frosted sidebar on desktop, exact hero fit on mobile) */}
+      <div
+        aria-hidden="true"
+        style={{ height: `${heroHeight}px` }}
+        className="pointer-events-none absolute inset-x-0 top-0 z-0 overflow-hidden"
       >
         <SceneBackdrop
           scene={activeScene}
@@ -360,6 +376,14 @@ export function DashboardClient({
           climberStyle={climberStyle}
           avatarUrl={avatarUrl ?? null}
         />
+      </div>
+
+      {/* ATMOSPHERIC SCENE HEADER (text & pills stay locked inside main content column) */}
+      <section
+        ref={heroRef}
+        aria-label="Daily scene and greeting"
+        className="relative -mt-[62px] flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-[80px] tablet:min-h-[320px] tablet:pb-10 tablet:pt-[86px] laptop:min-h-[340px] laptop:pb-10 laptop:pt-[90px]"
+      >
 
         {/* Row 2: matches Daily Brief / Bento Grid container edge-for-edge */}
         <div className="relative z-10 mx-auto mt-2 flex w-full max-w-[1400px] flex-1 flex-col justify-between gap-6 px-3 tablet:px-5 laptop:flex-row laptop:items-start laptop:justify-between laptop:px-6">

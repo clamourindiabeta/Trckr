@@ -25,7 +25,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
       {/* Tablet floating frosted-glass icon rail (600–1023px) */}
       <aside
         aria-label="Primary navigation"
-        className="fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[68px] flex-col items-center justify-between rounded-[24px] border border-white/60 bg-white/45 py-4 pb-6 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-2xl tablet:flex laptop:hidden"
+        className="fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[68px] flex-col items-center justify-between rounded-[24px] border border-white/50 bg-gradient-to-b from-white/25 via-white/55 to-white/82 py-4 pb-6 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-md tablet:flex laptop:hidden"
       >
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
           <Link
@@ -85,7 +85,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
       {/* Laptop & Wide floating frosted-glass overlay sidebar (1024px+) */}
       <aside
         aria-label="Primary navigation"
-        className="fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[244px] flex-col justify-between rounded-[24px] border border-white/60 bg-white/45 px-3.5 pb-6 pt-5 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-2xl laptop:flex"
+        className="fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[244px] flex-col justify-between rounded-[24px] border border-white/50 bg-gradient-to-b from-white/25 via-white/55 to-white/82 px-3.5 pb-6 pt-5 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-md laptop:flex"
       >
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pr-0.5 pb-2">
           <Link
