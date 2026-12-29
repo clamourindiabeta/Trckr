@@ -48,6 +48,7 @@ export interface DashboardClientProps {
   data: DashboardData;
   greetingHour: number;
   initialDateTimeLabel: string;
+  avatarUrl?: string | null;
   heatmap?: ContributionHeatmapData | null;
   vitals?: DashboardVitalsSnapshot;
 }
@@ -191,6 +192,7 @@ export function DashboardClient({
   data,
   greetingHour,
   initialDateTimeLabel,
+  avatarUrl = null,
   heatmap,
   vitals = DEFAULT_DASHBOARD_VITALS,
 }: DashboardClientProps) {
@@ -355,7 +357,7 @@ export function DashboardClient({
           scene={activeScene}
           progressPct={climberPct}
           climberStyle={climberStyle}
-          avatarUrl={data.profile.avatar_path}
+          avatarUrl={avatarUrl ?? null}
         />
 
         {/* Row 2: greeting left (open sky), vertically stacked frosted HUD pills right */}
@@ -509,8 +511,8 @@ export function DashboardClient({
         </div>
       </section>
 
-      {/* 3-ROW FROSTED GLASS BENTO GRID (replaces monolithic white slab) */}
-      <div className="relative z-10 -mt-8 mx-auto flex w-full max-w-[1400px] flex-col gap-4 px-3 pb-10 tablet:gap-5 tablet:px-5 laptop:px-6">
+      {/* 3-ROW LIGHT BENTO GRID */}
+      <div className="relative z-10 -mt-8 mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-3 pb-10 tablet:px-5 laptop:px-6">
         {actionError ? (
           <div
             role="alert"
@@ -529,12 +531,251 @@ export function DashboardClient({
           </div>
         ) : null}
 
-        {/* ROW 1: Today's Habits (6) | Weekly Streak Tracker (3) | Daily Vitals (3) */}
-        <div className="grid grid-cols-1 gap-4 laptop:grid-cols-12">
-          {/* LEFT (6): Today's Habits */}
+        {/* ROW 1: Year Garden (6) | Weekly Streak (3) | Daily Vitals (3) */}
+        <div className="grid grid-cols-1 gap-5 tablet:grid-cols-2 lg:grid-cols-12">
+          {/* LEFT (6): Year Garden Hero Card */}
+          <section
+            aria-label="Year garden snapshot"
+            className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/80 bg-white/82 p-5 shadow-[0_4px_24px_rgba(23,32,28,0.045)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 tablet:col-span-2 lg:col-span-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-heading text-xl font-medium text-ink">
+                  Year Garden
+                </h2>
+                <p className="mt-0.5 tabular-nums text-xs text-muted">
+                  12 monthly beds · {heatmap?.totalActiveDays ?? 0} days planted
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full bg-[var(--accent-primary)]/12 px-2.5 py-1 text-[10px] font-semibold text-[var(--accent-primary)]">
+                {heatmap && heatmap.totalActiveDays > 0 ? "Growing" : "Ready to plant"}
+              </span>
+            </div>
+
+            {/* Clean miniature terraced garden preview illustration */}
+            <div className="flex flex-col gap-4 rounded-2xl border border-[var(--divider)]/60 bg-gradient-to-br from-[#dceee0] via-[#edf5ee] to-[#f6f1e6] p-4 sm:flex-row sm:items-center">
+              <svg aria-hidden="true" viewBox="0 0 132 68" className="h-[68px] w-[132px] shrink-0">
+                <ellipse cx="66" cy="58" rx="60" ry="7" fill="rgba(59,98,70,0.12)" />
+                <rect x="6" y="36" width="35" height="22" rx="4" fill="#6b513e" />
+                <rect x="8" y="34" width="31" height="5" rx="2" fill="#82644d" />
+                <rect x="48" y="29" width="36" height="29" rx="4" fill="#5e4635" />
+                <rect x="50" y="27" width="32" height="5" rx="2" fill="#775a45" />
+                <rect x="91" y="36" width="35" height="22" rx="4" fill="#6b513e" />
+                <rect x="93" y="34" width="31" height="5" rx="2" fill="#82644d" />
+                <circle cx="23.5" cy="27" r="8" fill="#5a9367" />
+                <circle cx="23.5" cy="25" r="3" fill="#c9e2b3" />
+                <circle cx="66" cy="19" r="10" fill="#e691aa" />
+                <circle cx="66" cy="19" r="4" fill="#f7cf52" />
+                <circle cx="108.5" cy="27" r="7.5" fill="#84bf6b" />
+                <circle cx="108.5" cy="25" r="2.6" fill="#eef6c9" />
+                <path d="M23.5 36v-6M66 30v-9M108.5 36v-6" stroke="#3f6e49" strokeWidth="2.2" strokeLinecap="round" />
+              </svg>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-ink">
+                  Watch your year bloom in 3D
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                  Every habit tick and finished task sprouts, buds, and flowers across 12 grounded garden beds.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end">
+              <Link
+                href="/year-garden"
+                className="inline-flex min-h-[38px] items-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 active:scale-[0.97]"
+              >
+                Open Year Garden →
+              </Link>
+            </div>
+          </section>
+
+          {/* MIDDLE (3): Weekly Streak Tracker */}
+          {(() => {
+            const weekLabels = ["M", "T", "W", "T", "F", "S", "S"];
+            const recentWeek = heatmap
+              ? heatmap.weeks[heatmap.weeks.length - 1] ?? []
+              : [];
+            const activeInWeek = recentWeek.filter((d) => d.activityCount > 0).length;
+            const pct = recentWeek.length > 0 ? Math.round((activeInWeek / 7) * 100) : 0;
+            const r = 24;
+            const c = 2 * Math.PI * r;
+            const offset = c * (1 - pct / 100);
+            return (
+              <section
+                aria-label="Weekly streak tracker"
+                className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/80 bg-white/82 p-5 shadow-[0_4px_24px_rgba(23,32,28,0.045)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 lg:col-span-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="font-heading text-xl font-medium text-ink">
+                      Weekly streak
+                    </h2>
+                    <p className="mt-0.5 tabular-nums text-xs text-muted">
+                      {data.streaks ? `${data.streaks.currentStreak}-day streak` : "0-day streak"}
+                    </p>
+                  </div>
+                  <div className="relative flex h-14 w-14 shrink-0 items-center justify-center">
+                    <svg viewBox="0 0 60 60" className="h-full w-full" aria-hidden="true">
+                      <circle cx="30" cy="30" r={r} fill="none" stroke="var(--divider)" strokeWidth="5" />
+                      <circle
+                        cx="30"
+                        cy="30"
+                        r={r}
+                        fill="none"
+                        stroke="var(--accent-primary)"
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        strokeDasharray={c}
+                        strokeDashoffset={offset}
+                        transform="rotate(-90 30 30)"
+                      />
+                    </svg>
+                    <span className="tabular-nums absolute text-[11px] font-semibold text-ink">
+                      {pct}%
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1.5">
+                  {weekLabels.map((lbl, i) => {
+                    const done = Boolean(recentWeek[i]?.activityCount);
+                    return (
+                      <div key={i} className="flex flex-col items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "flex h-8 w-8 items-center justify-center rounded-full border text-[11px] font-semibold transition-colors",
+                            done
+                              ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white"
+                              : "border-[var(--divider)] bg-[var(--paper)]/70 text-muted",
+                          )}
+                        >
+                          {done ? (
+                            <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                              <path d="M3.5 8.5L6.5 11.5L12.5 4.5" />
+                            </svg>
+                          ) : (
+                            lbl
+                          )}
+                        </span>
+                        <span className="text-[10px] text-muted">{lbl}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[11px] text-muted">
+                  {activeInWeek >= 5
+                    ? "Strong rhythm this week."
+                    : activeInWeek > 0
+                      ? `${activeInWeek} of 7 active days logged.`
+                      : "Tick one habit to start this week."}
+                </p>
+              </section>
+            );
+          })()}
+
+          {/* RIGHT (3): Daily Vitals & Health Snapshot */}
+          {(() => {
+            const kcalPct = Math.min(100, Math.round((vitals.calories / Math.max(1, vitals.caloriesTarget)) * 100));
+            const waterPct = Math.min(100, Math.round((vitals.waterLiters / Math.max(0.5, vitals.waterTargetLiters)) * 100));
+            const r = 18;
+            const c = 2 * Math.PI * r;
+            return (
+              <section
+                aria-label="Daily vitals and health snapshot"
+                className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/80 bg-white/82 p-5 shadow-[0_4px_24px_rgba(23,32,28,0.045)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 lg:col-span-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="font-heading text-xl font-medium text-ink">
+                    Daily vitals
+                  </h2>
+                  <Link href="/health" className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline">
+                    Health →
+                  </Link>
+                </div>
+
+                {/* Calories + macros */}
+                <div className="flex items-center gap-3 rounded-2xl border border-[var(--divider)]/60 bg-[var(--paper)]/70 p-3">
+                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
+                    <svg viewBox="0 0 44 44" className="h-full w-full" aria-hidden="true">
+                      <circle cx="22" cy="22" r={r} fill="none" stroke="var(--divider)" strokeWidth="4" />
+                      <circle
+                        cx="22"
+                        cy="22"
+                        r={r}
+                        fill="none"
+                        stroke="#E9A178"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                        strokeDasharray={c}
+                        strokeDashoffset={c * (1 - kcalPct / 100)}
+                        transform="rotate(-90 22 22)"
+                      />
+                    </svg>
+                    <span className="tabular-nums absolute text-[9px] font-semibold text-ink">
+                      {kcalPct}%
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                      <span className="text-xs font-semibold text-ink">{vitals.calories} kcal</span>
+                      <span className="text-[10px] text-muted">/ {vitals.caloriesTarget}</span>
+                    </div>
+                    <p className="mt-0.5 truncate tabular-nums text-[10px] text-muted">
+                      P {vitals.protein}g · C {vitals.carbs}g · F {vitals.fat}g
+                    </p>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--divider)]/60">
+                      <div className="h-full rounded-full bg-[#E9A178] transition-all duration-300" style={{ width: `${kcalPct}%` }} />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Water intake */}
+                <div className="flex items-center gap-3 rounded-2xl border border-[var(--divider)]/60 bg-[var(--paper)]/70 p-3">
+                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
+                    <svg viewBox="0 0 44 44" className="h-full w-full" aria-hidden="true">
+                      <circle cx="22" cy="22" r={r} fill="none" stroke="var(--divider)" strokeWidth="4" />
+                      <circle
+                        cx="22"
+                        cy="22"
+                        r={r}
+                        fill="none"
+                        stroke="#5FA8D3"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                        strokeDasharray={c}
+                        strokeDashoffset={c * (1 - waterPct / 100)}
+                        transform="rotate(-90 22 22)"
+                      />
+                    </svg>
+                    <span className="tabular-nums absolute text-[9px] font-semibold text-ink">
+                      {waterPct}%
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                      <span className="text-xs font-semibold text-ink">Water</span>
+                      <span className="text-[10px] text-muted">
+                        {vitals.waterLiters.toFixed(1)} / {vitals.waterTargetLiters.toFixed(1)}L
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--divider)]/60">
+                      <div className="h-full rounded-full bg-[#5FA8D3] transition-all duration-300" style={{ width: `${waterPct}%` }} />
+                    </div>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+        </div>
+
+        {/* ROW 2: Today's Habits (8) | Today's Tasks (4) */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* LEFT (8): Today's Habits */}
           <section
             aria-label="Today's habits"
-            className="flex flex-col gap-4 rounded-[24px] border border-white/60 bg-[var(--card)]/72 p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 dark:border-white/10 laptop:col-span-6"
+            className="flex flex-col gap-4 rounded-[24px] border border-white/80 bg-white/82 p-5 shadow-[0_4px_24px_rgba(23,32,28,0.045)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 lg:col-span-8"
           >
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-3">
@@ -586,13 +827,13 @@ export function DashboardClient({
                   whileTap={{ scale: 0.97 }}
                   type="button"
                   onClick={() => openQuickAdd("habit")}
-                  className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--accent-primary)] px-3 text-[11px] font-semibold text-white shadow-xs transition hover:opacity-92 cursor-pointer"
+                  className="inline-flex min-h-[36px] items-center rounded-full bg-[var(--accent-primary)] px-3.5 text-[11px] font-semibold text-white shadow-xs transition hover:opacity-92 cursor-pointer"
                 >
                   + Add habit
                 </motion.button>
                 <Link
                   href="/habits"
-                  className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--divider)] bg-[var(--paper)]/75 px-3 text-[11px] font-semibold text-ink transition hover:bg-[var(--card)] active:scale-[0.97]"
+                  className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--divider)] bg-[var(--paper)]/75 px-3.5 text-[11px] font-semibold text-ink transition hover:bg-white active:scale-[0.97]"
                 >
                   Edit
                 </Link>
@@ -616,7 +857,7 @@ export function DashboardClient({
                   : "Every scheduled habit is ticked."}
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3 tablet:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
                 {visibleHabits.slice(0, 8).map((item, idx) => {
                   const isPending = pendingHabits.has(item.habit.id);
                   const meta = data.habitMetaById[item.habit.id] ?? {
@@ -638,7 +879,7 @@ export function DashboardClient({
                       }}
                       className={cn(
                         `habit-pastel-${idx % 8}`,
-                        "flex min-h-[136px] flex-col justify-between gap-2.5 rounded-2xl p-3.5 shadow-[var(--shadow-1)] transition-[opacity,box-shadow] hover:shadow-[var(--shadow-2)]",
+                        "flex min-h-[132px] flex-col justify-between gap-2.5 rounded-2xl p-3.5 shadow-[var(--shadow-1)] transition-[opacity,box-shadow] hover:shadow-[var(--shadow-2)]",
                         item.done && "opacity-88",
                       )}
                     >
@@ -732,195 +973,13 @@ export function DashboardClient({
             )}
           </section>
 
-          {/* CENTER (3): Weekly Streak Tracker */}
-          {(() => {
-            const weekLabels = ["M", "T", "W", "T", "F", "S", "S"];
-            const recentWeek = heatmap
-              ? heatmap.weeks[heatmap.weeks.length - 1] ?? []
-              : [];
-            const activeInWeek = recentWeek.filter((d) => d.activityCount > 0).length;
-            const pct = recentWeek.length > 0 ? Math.round((activeInWeek / 7) * 100) : 0;
-            const r = 24;
-            const c = 2 * Math.PI * r;
-            const offset = c * (1 - pct / 100);
-            return (
-              <section
-                aria-label="Weekly streak tracker"
-                className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/60 bg-[var(--card)]/72 p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 dark:border-white/10 laptop:col-span-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h2 className="font-heading text-xl font-medium text-ink">
-                      Weekly streak
-                    </h2>
-                    <p className="mt-0.5 tabular-nums text-xs text-muted">
-                      {data.streaks ? `${data.streaks.currentStreak}-day streak` : "0-day streak"}
-                    </p>
-                  </div>
-                  <div className="relative flex h-14 w-14 shrink-0 items-center justify-center">
-                    <svg viewBox="0 0 60 60" className="h-full w-full" aria-hidden="true">
-                      <circle cx="30" cy="30" r={r} fill="none" stroke="var(--divider)" strokeWidth="5" />
-                      <circle
-                        cx="30"
-                        cy="30"
-                        r={r}
-                        fill="none"
-                        stroke="var(--accent-primary)"
-                        strokeWidth="5"
-                        strokeLinecap="round"
-                        strokeDasharray={c}
-                        strokeDashoffset={offset}
-                        transform="rotate(-90 30 30)"
-                      />
-                    </svg>
-                    <span className="tabular-nums absolute text-[11px] font-semibold text-ink">
-                      {pct}%
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-7 gap-1.5">
-                  {weekLabels.map((lbl, i) => {
-                    const done = Boolean(recentWeek[i]?.activityCount);
-                    return (
-                      <div key={i} className="flex flex-col items-center gap-1.5">
-                        <span
-                          className={cn(
-                            "flex h-8 w-8 items-center justify-center rounded-full border text-[11px] font-semibold transition-colors",
-                            done
-                              ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white"
-                              : "border-[var(--divider)] bg-[var(--paper)]/70 text-muted",
-                          )}
-                        >
-                          {done ? (
-                            <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
-                              <path d="M3.5 8.5L6.5 11.5L12.5 4.5" />
-                            </svg>
-                          ) : (
-                            lbl
-                          )}
-                        </span>
-                        <span className="text-[10px] text-muted">{lbl}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <p className="text-[11px] text-muted">
-                  {activeInWeek >= 5
-                    ? "Strong rhythm this week."
-                    : activeInWeek > 0
-                      ? `${activeInWeek} of 7 active days logged.`
-                      : "Tick one habit to start this week."}
-                </p>
-              </section>
-            );
-          })()}
-
-          {/* RIGHT (3): Daily Vitals & Health Snapshot */}
-          {(() => {
-            const kcalPct = Math.min(100, Math.round((vitals.calories / Math.max(1, vitals.caloriesTarget)) * 100));
-            const waterPct = Math.min(100, Math.round((vitals.waterLiters / Math.max(0.5, vitals.waterTargetLiters)) * 100));
-            const r = 18;
-            const c = 2 * Math.PI * r;
-            return (
-              <section
-                aria-label="Daily vitals and health snapshot"
-                className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/60 bg-[var(--card)]/72 p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 dark:border-white/10 laptop:col-span-3"
-              >
-                <div className="flex items-center justify-between">
-                  <h2 className="font-heading text-xl font-medium text-ink">
-                    Daily vitals
-                  </h2>
-                  <Link href="/health" className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline">
-                    Health →
-                  </Link>
-                </div>
-
-                {/* Calories + macros */}
-                <div className="flex items-center gap-3 rounded-2xl border border-[var(--divider)]/60 bg-[var(--paper)]/70 p-3">
-                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
-                    <svg viewBox="0 0 44 44" className="h-full w-full" aria-hidden="true">
-                      <circle cx="22" cy="22" r={r} fill="none" stroke="var(--divider)" strokeWidth="4" />
-                      <circle
-                        cx="22"
-                        cy="22"
-                        r={r}
-                        fill="none"
-                        stroke="#E9A178"
-                        strokeWidth="4"
-                        strokeLinecap="round"
-                        strokeDasharray={c}
-                        strokeDashoffset={c * (1 - kcalPct / 100)}
-                        transform="rotate(-90 22 22)"
-                      />
-                    </svg>
-                    <span className="tabular-nums absolute text-[9px] font-semibold text-ink">
-                      {kcalPct}%
-                    </span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-2 tabular-nums">
-                      <span className="text-xs font-semibold text-ink">{vitals.calories} kcal</span>
-                      <span className="text-[10px] text-muted">/ {vitals.caloriesTarget}</span>
-                    </div>
-                    <p className="mt-0.5 truncate tabular-nums text-[10px] text-muted">
-                      P {vitals.protein}g · C {vitals.carbs}g · F {vitals.fat}g
-                    </p>
-                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--divider)]/60">
-                      <div className="h-full rounded-full bg-[#E9A178] transition-all duration-300" style={{ width: `${kcalPct}%` }} />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Water intake */}
-                <div className="flex items-center gap-3 rounded-2xl border border-[var(--divider)]/60 bg-[var(--paper)]/70 p-3">
-                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
-                    <svg viewBox="0 0 44 44" className="h-full w-full" aria-hidden="true">
-                      <circle cx="22" cy="22" r={r} fill="none" stroke="var(--divider)" strokeWidth="4" />
-                      <circle
-                        cx="22"
-                        cy="22"
-                        r={r}
-                        fill="none"
-                        stroke="#5FA8D3"
-                        strokeWidth="4"
-                        strokeLinecap="round"
-                        strokeDasharray={c}
-                        strokeDashoffset={c * (1 - waterPct / 100)}
-                        transform="rotate(-90 22 22)"
-                      />
-                    </svg>
-                    <span className="tabular-nums absolute text-[9px] font-semibold text-ink">
-                      {waterPct}%
-                    </span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline justify-between gap-2 tabular-nums">
-                      <span className="text-xs font-semibold text-ink">Water</span>
-                      <span className="text-[10px] text-muted">
-                        {vitals.waterLiters.toFixed(1)} / {vitals.waterTargetLiters.toFixed(1)}L
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--divider)]/60">
-                      <div className="h-full rounded-full bg-[#5FA8D3] transition-all duration-300" style={{ width: `${waterPct}%` }} />
-                    </div>
-                  </div>
-                </div>
-              </section>
-            );
-          })()}
-        </div>
-
-        {/* ROW 2: Today's Tasks (8) | By Priority + Next 7 Days (4) */}
-        <div className="grid grid-cols-1 gap-4 laptop:grid-cols-12">
-          {/* LEFT (8): Today's Tasks */}
+          {/* RIGHT (4): Today's Tasks */}
           <section
             aria-label="Today's tasks"
-            className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/60 bg-[var(--card)]/72 p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 dark:border-white/10 laptop:col-span-8"
+            className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/80 bg-white/82 p-5 shadow-[0_4px_24px_rgba(23,32,28,0.045)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 lg:col-span-4"
           >
             <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex flex-col gap-0.5">
                   <h2 className="font-heading text-xl font-medium text-ink">
                     Today&apos;s tasks
@@ -933,18 +992,18 @@ export function DashboardClient({
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <motion.button
                     whileTap={{ scale: 0.97 }}
                     type="button"
                     onClick={() => openQuickAdd("task")}
-                    className="inline-flex min-h-[38px] items-center rounded-full border border-[var(--divider)] bg-[var(--paper)]/85 px-3.5 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] cursor-pointer"
+                    className="inline-flex min-h-[34px] items-center rounded-full border border-[var(--divider)] bg-[var(--paper)]/85 px-3 text-[11px] font-semibold text-ink transition hover:border-[var(--accent-primary)] cursor-pointer"
                   >
                     + Quick task
                   </motion.button>
                   <Link
                     href="/tasks"
-                    className="inline-flex min-h-[38px] items-center rounded-full px-3 text-xs font-semibold text-[var(--accent-primary)] hover:underline"
+                    className="inline-flex min-h-[34px] items-center rounded-full px-2 text-[11px] font-semibold text-[var(--accent-primary)] hover:underline"
                   >
                     View all
                   </Link>
@@ -969,11 +1028,11 @@ export function DashboardClient({
                       <div
                         key={todo.id}
                         className={cn(
-                          "flex flex-col gap-2 py-2.5 transition-opacity tablet:flex-row tablet:items-center tablet:justify-between",
+                          "flex items-center justify-between gap-2 py-2.5 transition-opacity",
                           (isDone || isCancelled) && "opacity-65",
                         )}
                       >
-                        <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex min-w-0 items-center gap-2.5">
                           <motion.button
                             whileTap={{ scale: 0.92 }}
                             type="button"
@@ -982,7 +1041,7 @@ export function DashboardClient({
                             aria-label={isDone ? `Reopen ${todo.title}` : `Complete ${todo.title}`}
                             disabled={isPending}
                             onClick={() => void handleToggleTask(todo)}
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full cursor-pointer disabled:opacity-50"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full cursor-pointer disabled:opacity-50"
                           >
                             <span
                               className={cn(
@@ -1005,15 +1064,15 @@ export function DashboardClient({
                           <div className="flex min-w-0 flex-col gap-0.5">
                             <span
                               className={cn(
-                                "truncate text-sm font-medium text-ink",
+                                "truncate text-xs font-medium text-ink",
                                 (isDone || isCancelled) && "line-through text-muted",
                               )}
                             >
                               {todo.title}
                             </span>
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <PriorityIndicator level={todo.priority} showBackground={false} />
-                              <span className={cn("tabular-nums text-[11px]", overdue ? "font-semibold text-danger" : "text-muted")}>
+                              <span className={cn("tabular-nums text-[10px]", overdue ? "font-semibold text-danger" : "text-muted")}>
                                 {overdue ? "Overdue · " : ""}
                                 {formatDateByPattern(todo.due_date, dateFormat)}
                                 {todo.start_time ? ` · ${todo.start_time.slice(0, 5)}` : ""}
@@ -1022,7 +1081,7 @@ export function DashboardClient({
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1 pl-[52px] tablet:pl-0">
+                        <div className="flex shrink-0 items-center gap-1">
                           {overdue ? (
                             <Button
                               size="sm"
@@ -1031,12 +1090,12 @@ export function DashboardClient({
                               disabled={isPending}
                               onClick={() => void handleMoveToToday(todo)}
                             >
-                              Move to today
+                              Today
                             </Button>
                           ) : null}
                           <Link
                             href={`/tasks/${todo.id}/edit`}
-                            className="inline-flex min-h-[38px] items-center rounded-full px-3 text-xs font-semibold text-sage-deep transition hover:bg-sage-soft active:scale-[0.97]"
+                            className="inline-flex min-h-[30px] items-center rounded-full px-2 text-[11px] font-semibold text-sage-deep transition hover:bg-sage-soft active:scale-[0.97]"
                           >
                             Edit
                           </Link>
@@ -1048,29 +1107,48 @@ export function DashboardClient({
               )}
             </div>
 
-            {/* Compact Next bar */}
-            {data.upcomingTasks[0] ? (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--divider)]/60 bg-[var(--paper)]/70 px-3.5 py-2 text-xs">
-                <span className="truncate text-muted">
-                  Next: <strong className="font-semibold text-ink">{data.upcomingTasks[0].title}</strong>
-                </span>
-                <span className="shrink-0 tabular-nums text-muted">
-                  {formatRelativeDayLabel(data.upcomingTasks[0].due_date, data.today)}
-                </span>
-              </div>
-            ) : null}
-          </section>
+            <div className="flex flex-col gap-2">
+              {data.upcomingTasks[0] ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--divider)]/60 bg-[var(--paper)]/70 px-3 py-2 text-[11px]">
+                  <span className="truncate text-muted">
+                    Next: <strong className="font-semibold text-ink">{data.upcomingTasks[0].title}</strong>
+                  </span>
+                  <span className="shrink-0 tabular-nums text-muted">
+                    {formatRelativeDayLabel(data.upcomingTasks[0].due_date, data.today)}
+                  </span>
+                </div>
+              ) : null}
 
-          {/* RIGHT (4): By Priority 2×2 + Next 7 days */}
+              <Link
+                href="/calendar"
+                className="flex items-center justify-between rounded-xl border border-[var(--divider)]/60 bg-[var(--paper)]/55 px-3 py-2 text-[11px] font-medium text-muted transition hover:border-[var(--accent-primary)]/40 hover:text-ink"
+              >
+                <span>
+                  Next 7 days · {data.taskStats.upcomingCount} scheduled
+                </span>
+                <span className="font-semibold text-[var(--accent-primary)]">
+                  View calendar →
+                </span>
+              </Link>
+            </div>
+          </section>
+        </div>
+
+        {/* ROW 3: Activity Matrix (8) | By Priority (4) */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="min-w-0 lg:col-span-8">
+            {heatmap ? <ActivityHeatmap data={heatmap} compact /> : null}
+          </div>
+
           <section
             aria-label="Open tasks by priority"
-            className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/60 bg-[var(--card)]/72 p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 dark:border-white/10 laptop:col-span-4"
+            className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/80 bg-white/82 p-5 shadow-[0_4px_24px_rgba(23,32,28,0.045)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 lg:col-span-4"
           >
             <div className="flex flex-col gap-3">
               <h2 className="font-heading text-xl font-medium text-ink">
                 By priority
               </h2>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-3">
                 {PRIORITY_ORDER.map((level, pIdx) => (
                   <motion.div
                     key={level}
@@ -1081,7 +1159,7 @@ export function DashboardClient({
                       delay: pIdx * 0.035,
                       ease: [0.22, 1, 0.36, 1],
                     }}
-                    className="flex flex-col justify-between gap-2 rounded-2xl border border-[var(--divider)]/60 bg-[var(--paper)]/75 p-3"
+                    className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--divider)]/65 bg-[var(--paper)]/75 p-3.5"
                   >
                     <PriorityIndicator level={level} showBackground={false} />
                     <span className="tabular-nums font-heading text-2xl font-medium leading-none text-ink">
@@ -1090,78 +1168,6 @@ export function DashboardClient({
                   </motion.div>
                 ))}
               </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--divider)]/60 bg-[var(--paper)]/70 px-3.5 py-3">
-              <div>
-                <p className="text-xs font-semibold text-ink">Next 7 days</p>
-                <p className="tabular-nums text-[11px] text-muted">
-                  {data.taskStats.upcomingCount} scheduled tasks
-                </p>
-              </div>
-              <Link
-                href="/calendar"
-                className="inline-flex min-h-[36px] items-center rounded-full border border-[var(--divider)] bg-[var(--card)] px-3 text-[11px] font-semibold text-ink hover:border-[var(--accent-primary)]"
-              >
-                View calendar
-              </Link>
-            </div>
-          </section>
-        </div>
-
-        {/* ROW 3: GitHub-Style Activity Matrix (7) | Year Garden Snapshot (5) */}
-        <div className="grid grid-cols-1 gap-4 laptop:grid-cols-12">
-          <div className="min-w-0 laptop:col-span-7">
-            {heatmap ? <ActivityHeatmap data={heatmap} compact /> : null}
-          </div>
-
-          <section
-            aria-label="Year garden snapshot"
-            className="flex flex-col justify-between gap-4 rounded-[24px] border border-white/60 bg-[var(--card)]/72 p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 dark:border-white/10 laptop:col-span-5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-heading text-xl font-medium text-ink">
-                  Year Garden
-                </h2>
-                <p className="mt-0.5 tabular-nums text-xs text-muted">
-                  12 monthly beds · {heatmap?.totalActiveDays ?? 0} days planted
-                </p>
-              </div>
-              <span className="rounded-full bg-[var(--accent-primary)]/12 px-2.5 py-1 text-[10px] font-semibold text-[var(--accent-primary)]">
-                {heatmap && heatmap.totalActiveDays > 0 ? "Growing" : "Ready to plant"}
-              </span>
-            </div>
-
-            {/* Clean miniature terraced garden preview illustration */}
-            <div className="flex items-center gap-4 rounded-2xl border border-[var(--divider)]/60 bg-gradient-to-br from-[#dceee0] via-[#edf5ee] to-[#f4efe4] p-4 dark:from-[#172822] dark:via-[#1e3129] dark:to-[#242c28]">
-              <svg aria-hidden="true" viewBox="0 0 120 64" className="h-16 w-28 shrink-0">
-                <rect x="4" y="34" width="34" height="24" rx="4" fill="#6b513e" />
-                <rect x="43" y="28" width="34" height="30" rx="4" fill="#5e4635" />
-                <rect x="82" y="34" width="34" height="24" rx="4" fill="#6b513e" />
-                <circle cx="21" cy="28" r="8" fill="#5a9367" />
-                <circle cx="60" cy="20" r="10" fill="#e691aa" />
-                <circle cx="60" cy="20" r="4" fill="#f7cf52" />
-                <circle cx="99" cy="27" r="7" fill="#84bf6b" />
-                <path d="M21 36v-6M60 32v-9M99 35v-6" stroke="#3f6e49" strokeWidth="2.2" strokeLinecap="round" />
-              </svg>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-ink">
-                  Watch your year bloom in 3D
-                </p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                  Every habit tick and finished task sprouts, buds, and flowers across 12 grounded garden beds.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end">
-              <Link
-                href="/year-garden"
-                className="inline-flex min-h-[40px] items-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 active:scale-[0.97]"
-              >
-                Open Year Garden →
-              </Link>
             </div>
           </section>
         </div>

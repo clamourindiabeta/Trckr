@@ -14,11 +14,11 @@ export interface ContributionHeatmapProps {
 }
 
 const LEVEL_CLASSES: Readonly<Record<0 | 1 | 2 | 3 | 4, string>> = {
-  0: "bg-[#ebedf0] dark:bg-[#161b22]",
-  1: "bg-[#9be9a8] dark:bg-[#0e4429]",
-  2: "bg-[#40c463] dark:bg-[#006d32]",
-  3: "bg-[#30a14e] dark:bg-[#26a641]",
-  4: "bg-[#216e39] dark:bg-[#39d353]",
+  0: "bg-[#ebedf0]",
+  1: "bg-[#9be9a8]",
+  2: "bg-[#40c463]",
+  3: "bg-[#30a14e]",
+  4: "bg-[#216e39]",
 };
 
 function formatHumanDate(dateStr: string): string {
@@ -47,11 +47,27 @@ export function ContributionHeatmap({
   const totalDays = Math.max(1, data.weeks.length * 7);
   const consistencyPct = Math.round((data.totalActiveDays / totalDays) * 100);
 
+  // Prevent adjacent month labels from overlapping (e.g. a 1-week partial Dec stub colliding with Jan).
+  const spacedMonthLabels = data.monthLabels.reduce<
+    Array<{ weekIndex: number; label: string }>
+  >((acc, m, idx, arr) => {
+    const next = arr[idx + 1];
+    if (acc.length === 0 && next && next.weekIndex - m.weekIndex < 3) {
+      return acc;
+    }
+    const prev = acc[acc.length - 1];
+    if (prev && m.weekIndex - prev.weekIndex < 3) {
+      return acc;
+    }
+    acc.push(m);
+    return acc;
+  }, []);
+
   return (
     <section
       aria-label="Consistency and activity heatmap"
       className={cn(
-        "flex flex-col gap-3.5 rounded-[24px] border border-white/60 bg-[var(--card)]/72 p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5 dark:border-white/10",
+        "flex h-full flex-col gap-3.5 rounded-[24px] border border-white/80 bg-white/82 p-5 shadow-[0_4px_24px_rgba(23,32,28,0.045)] backdrop-blur-xl transition-transform duration-200 hover:-translate-y-0.5",
         className,
       )}
     >
@@ -109,10 +125,10 @@ export function ContributionHeatmap({
         <div className="inline-flex min-w-max flex-col gap-1.5">
           {/* Month markers */}
           <div className="relative h-4 w-full text-[10px] font-medium text-muted">
-            {data.monthLabels.map((m) => (
+            {spacedMonthLabels.map((m) => (
               <span
                 key={`${m.weekIndex}-${m.label}`}
-                className="absolute top-0"
+                className="absolute top-0 whitespace-nowrap"
                 style={{ left: `${m.weekIndex * 15}px` }}
               >
                 {m.label}
