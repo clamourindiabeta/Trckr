@@ -15,6 +15,7 @@ import {
   deleteWorkoutAction,
   restoreWorkoutAction,
   updateHealthTargetsAction,
+  updateStepsTargetAction,
   upsertHealthFieldAction,
 } from "@/lib/data/health-actions";
 import {
@@ -123,8 +124,17 @@ export function HealthClient({ data, dateFormat }: HealthClientProps) {
 
   // Targets dialogs
   const [targetsOpen, setTargetsOpen] = useState(false);
+  const [liveStepsTarget, setLiveStepsTarget] = useState(data.targets.steps_target);
+  const [prevPropStepsTarget, setPrevPropStepsTarget] = useState(
+    data.targets.steps_target,
+  );
   const [waterTarget, setWaterTarget] = useState(String(data.targets.water_target));
   const [stepsTarget, setStepsTarget] = useState(String(data.targets.steps_target));
+  if (data.targets.steps_target !== prevPropStepsTarget) {
+    setPrevPropStepsTarget(data.targets.steps_target);
+    setLiveStepsTarget(data.targets.steps_target);
+    setStepsTarget(String(data.targets.steps_target));
+  }
   const [sleepTarget, setSleepTarget] = useState(
     data.targets.sleep_target !== null ? String(data.targets.sleep_target) : "",
   );
@@ -220,7 +230,7 @@ export function HealthClient({ data, dateFormat }: HealthClientProps) {
       calculateWeightedHealthScore({
         log: optimisticLog,
         waterTargetGlasses: data.targets.water_target,
-        stepsTarget: data.targets.steps_target,
+        stepsTarget: liveStepsTarget,
         sleepTargetHours: sleepGoalHours,
         mealsTotals: { kcal: mealTotals.kcal, protein_g: mealTotals.protein_g },
         nutritionTargets: payload.targets,
@@ -229,7 +239,7 @@ export function HealthClient({ data, dateFormat }: HealthClientProps) {
     [
       optimisticLog,
       data.targets.water_target,
-      data.targets.steps_target,
+      liveStepsTarget,
       sleepGoalHours,
       mealTotals.kcal,
       mealTotals.protein_g,
@@ -299,6 +309,27 @@ export function HealthClient({ data, dateFormat }: HealthClientProps) {
       setSteps(prev);
       show({ message: res.error, tone: "error" });
     }
+  };
+
+  const handleSetStepsGoal = async (nextGoal: number) => {
+    if (!Number.isInteger(nextGoal) || nextGoal <= 0 || nextGoal > 100_000) {
+      return;
+    }
+    const prev = liveStepsTarget;
+    setLiveStepsTarget(nextGoal);
+    setStepsTarget(String(nextGoal));
+    const res = await updateStepsTargetAction(nextGoal);
+    if (!res.ok) {
+      setLiveStepsTarget(prev);
+      setStepsTarget(String(prev));
+      show({ message: res.error, tone: "error" });
+      return;
+    }
+    show({
+      message: `Step goal updated to ${nextGoal.toLocaleString()}`,
+      tone: "success",
+    });
+    router.refresh();
   };
 
   const persistPayload = async (
@@ -600,6 +631,7 @@ export function HealthClient({ data, dateFormat }: HealthClientProps) {
         return;
       }
       setTargetsOpen(false);
+      setLiveStepsTarget(res.targets.steps_target);
       show({ message: "Daily targets updated.", tone: "success" });
       router.refresh();
     } finally {
@@ -768,7 +800,7 @@ export function HealthClient({ data, dateFormat }: HealthClientProps) {
             variant="secondary"
             onClick={() => {
               setWaterTarget(String(data.targets.water_target));
-              setStepsTarget(String(data.targets.steps_target));
+              setStepsTarget(String(liveStepsTarget));
               setSleepTarget(
                 data.targets.sleep_target !== null
                   ? String(data.targets.sleep_target)
@@ -824,8 +856,9 @@ export function HealthClient({ data, dateFormat }: HealthClientProps) {
       >
         <StepsRingCard
           steps={steps}
-          target={data.targets.steps_target}
+          target={liveStepsTarget}
           onChangeSteps={(next) => void handleChangeSteps(next)}
+          onSetGoal={(nextGoal) => void handleSetStepsGoal(nextGoal)}
         />
 
         <article className="flex h-full flex-col justify-between gap-5 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-5 pb-5 pt-3 shadow-[var(--shadow-1)] backdrop-blur-xl laptop:col-span-2 tablet:px-6">

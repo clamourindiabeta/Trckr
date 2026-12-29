@@ -251,6 +251,42 @@ export async function updateHealthTargetsAction(input: {
 }
 
 /**
+ * Updates only `profiles.steps_target` so the Steps card "Set" button can
+ * save the daily step goal without risking overwrites to water or sleep targets.
+ */
+export async function updateStepsTargetAction(
+  stepsTarget: number,
+): Promise<{ ok: true; steps_target: number } | { ok: false; error: string }> {
+  if (!Number.isInteger(stepsTarget) || stepsTarget <= 0 || stepsTarget > 100_000) {
+    return {
+      ok: false,
+      error: "Step goal must be a whole number between 1 and 100,000.",
+    };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Your session expired. Please sign in again." };
+  }
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({ steps_target: stepsTarget })
+    .eq("user_id", user.id);
+
+  if (error) {
+    return { ok: false, error: mapHealthDbError(error.message) };
+  }
+
+  revalidatePath("/health");
+  return { ok: true, steps_target: stepsTarget };
+}
+
+/**
  * Optimistic quick-tap updater for the interactive Water Glass card.
  * Always writes `water_unit = 'glass'` and `deleted_at = null` on `(user_id, local_date)`
  * while preserving any existing sleep, steps, meal notes, or weight on that day's row.

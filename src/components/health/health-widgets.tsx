@@ -470,6 +470,7 @@ export interface StepsRingCardProps {
   steps: number;
   target: number;
   onChangeSteps: (nextSteps: number) => void;
+  onSetGoal: (nextGoal: number) => void;
   disabled?: boolean;
 }
 
@@ -477,11 +478,12 @@ export function StepsRingCard({
   steps,
   target,
   onChangeSteps,
+  onSetGoal,
   disabled,
 }: StepsRingCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [customText, setCustomText] = useState("");
-  const [inputMode, setInputMode] = useState<"set" | "add">("set");
+  const [inputMode, setInputMode] = useState<"goal" | "add">("goal");
 
   const safeTarget = Math.max(1, target);
   const pct = Math.max(0, Math.min(100, (steps / safeTarget) * 100));
@@ -489,14 +491,20 @@ export function StepsRingCard({
   const circ = 2 * Math.PI * r;
   const offset = circ * (1 - pct / 100);
 
-  const commitCustomSteps = () => {
+  const commitInput = () => {
     const raw = customText.trim();
     if (!raw) return;
-    const parsed = Math.round(Number(raw));
-    if (!Number.isFinite(parsed) || parsed < 0) return;
-    const nextSteps =
-      inputMode === "add" ? Math.max(0, steps + parsed) : Math.min(250_000, parsed);
-    onChangeSteps(nextSteps);
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric) || !Number.isInteger(numeric) || numeric <= 0) {
+      return;
+    }
+    if (inputMode === "goal") {
+      if (numeric > 100_000) return;
+      onSetGoal(numeric);
+      setCustomText("");
+      return;
+    }
+    onChangeSteps(Math.min(250_000, steps + numeric));
     setCustomText("");
   };
 
@@ -504,10 +512,10 @@ export function StepsRingCard({
     <article className="flex h-full flex-col justify-between gap-4 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-5 pb-5 pt-3 shadow-[var(--shadow-1)] backdrop-blur-xl">
       <div className="mx-auto h-1.5 w-11 rounded-full bg-divider/90" aria-hidden="true" />
 
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h2 className="font-heading text-xl font-medium text-ink">Steps</h2>
         <span className="tabular-nums text-xs text-muted">
-          goal {safeTarget.toLocaleString()}
+          {steps.toLocaleString()} / {safeTarget.toLocaleString()} steps
         </span>
       </div>
 
@@ -532,7 +540,11 @@ export function StepsRingCard({
           <button
             type="button"
             onClick={() => inputRef.current?.focus()}
-            aria-label="Enter exact step count"
+            aria-label={
+              inputMode === "goal"
+                ? "Set daily step goal"
+                : "Log steps to add"
+            }
             className="absolute flex min-h-[44px] flex-col items-center justify-center rounded-full px-2 text-center hover:bg-divider/25 cursor-pointer"
           >
             <span className="tabular-nums font-heading text-2xl font-medium leading-none text-ink">
@@ -563,23 +575,31 @@ export function StepsRingCard({
         </div>
       </div>
 
-      {/* Inline exact steps input + Set / Add pill */}
+      {/* Inline input: "Set" updates daily step goal; "+ Add" logs steps */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-1.5">
           <input
             ref={inputRef}
             type="number"
-            min={0}
-            max={250000}
+            min={1}
+            max={inputMode === "goal" ? 100000 : 250000}
             step={1}
-            aria-label="Enter exact steps"
-            placeholder="Enter exact steps"
+            aria-label={
+              inputMode === "goal"
+                ? "Daily step goal (e.g., 10000)"
+                : "Steps to add (e.g., 1500)"
+            }
+            placeholder={
+              inputMode === "goal"
+                ? "Daily step goal (e.g., 10000)"
+                : "Log steps to add (e.g., 1500)"
+            }
             value={customText}
             onChange={(e) => setCustomText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                commitCustomSteps();
+                commitInput();
               }
             }}
             disabled={disabled}
@@ -587,30 +607,35 @@ export function StepsRingCard({
           />
           <button
             type="button"
-            disabled={disabled || !customText.trim()}
-            onClick={commitCustomSteps}
+            disabled={
+              disabled ||
+              !customText.trim() ||
+              !Number.isInteger(Number(customText.trim())) ||
+              Number(customText.trim()) <= 0
+            }
+            onClick={commitInput}
             className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-sage-soft px-3.5 text-xs font-semibold text-ink transition hover:bg-sage/25 disabled:opacity-45 cursor-pointer"
           >
             {inputMode === "add" ? "Add" : "Set"}
           </button>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-full bg-divider/40 p-0.5" role="group" aria-label="Step input mode">
-            {(["set", "add"] as const).map((m) => (
+            {(["goal", "add"] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 aria-pressed={inputMode === m}
                 onClick={() => setInputMode(m)}
                 className={cn(
-                  "min-h-[44px] rounded-full px-3 text-[11px] font-semibold transition cursor-pointer",
+                  "min-h-[40px] rounded-full px-2.5 text-[11px] font-semibold transition cursor-pointer",
                   inputMode === m
                     ? "bg-[var(--glass-pill-active)] text-ink shadow-[var(--shadow-1)]"
                     : "text-muted hover:text-ink",
                 )}
               >
-                {m === "set" ? "Set" : "+ Add"}
+                {m === "goal" ? "Goal" : "+ Log"}
               </button>
             ))}
           </div>
@@ -618,8 +643,16 @@ export function StepsRingCard({
             <button
               type="button"
               disabled={disabled}
+              onClick={() => onChangeSteps(steps + 500)}
+              className="inline-flex min-h-[40px] items-center rounded-full border border-divider bg-surface px-2.5 text-xs font-semibold text-ink transition hover:bg-divider/30 cursor-pointer"
+            >
+              +500
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
               onClick={() => onChangeSteps(steps + 1000)}
-              className="inline-flex min-h-[44px] items-center rounded-full bg-btn-primary-bg px-3 text-xs font-semibold text-btn-primary-fg shadow-[var(--shadow-1)] transition hover:bg-btn-primary-hover cursor-pointer"
+              className="inline-flex min-h-[40px] items-center rounded-full bg-btn-primary-bg px-3 text-xs font-semibold text-btn-primary-fg shadow-[var(--shadow-1)] transition hover:bg-btn-primary-hover cursor-pointer"
             >
               +1k
             </button>
@@ -627,7 +660,7 @@ export function StepsRingCard({
               type="button"
               disabled={disabled || steps <= 0}
               onClick={() => onChangeSteps(0)}
-              className="inline-flex min-h-[44px] items-center rounded-full border border-divider bg-surface px-3 text-xs font-medium text-muted hover:text-ink disabled:opacity-45 cursor-pointer"
+              className="inline-flex min-h-[40px] items-center rounded-full border border-divider bg-surface px-2.5 text-xs font-medium text-muted hover:text-ink disabled:opacity-45 cursor-pointer"
             >
               Reset
             </button>
