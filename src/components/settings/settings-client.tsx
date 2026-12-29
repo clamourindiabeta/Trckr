@@ -16,7 +16,6 @@ import {
   type ClimberStyle,
   type ColourPaletteId,
   type PriorityLevel,
-  type ThemeMode,
   type UiSceneMode,
 } from "@/config/tokens";
 import { useToast } from "@/hooks/use-toast";
@@ -181,7 +180,7 @@ export function SettingsClient({
   const [celebrationPopups, setCelebrationPopups] = useState(
     profile.custom_colours?.celebration_popups !== false,
   );
-  const [theme, setTheme] = useState<ThemeMode>(profile.theme);
+  const [theme] = useState<"light">("light");
   const [palette, setPalette] = useState<ColourPaletteId>(() =>
     normalizeColourPalette(profile.custom_colours?.palette, profile.theme),
   );
@@ -829,48 +828,17 @@ export function SettingsClient({
                   Appearance &amp; Theme
                 </h2>
                 <p className="text-xs text-muted">
-                  Choose Light or Dark mode, then pair it with any 3-color accent palette.
+                  Choose a curated 3-color accent palette for your workspace.
                 </p>
-              </div>
-
-              {/* Strict 2-button pill toggle: Light | Dark */}
-              <div
-                role="radiogroup"
-                aria-label="Theme mode"
-                className="inline-flex items-center gap-1 rounded-full border border-divider/70 bg-paper p-1"
-              >
-                {(["light", "dark"] as const).map((mode) => {
-                  const selected = (theme === "dark" ? "dark" : "light") === mode;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => {
-                        setTheme(mode);
-                        applyThemeToDocument(mode);
-                      }}
-                      className={cn(
-                        "min-h-[38px] rounded-full px-5 text-xs font-semibold transition cursor-pointer",
-                        selected
-                          ? "bg-btn-primary-bg text-btn-primary-fg shadow-[var(--shadow-1)]"
-                          : "text-muted hover:text-ink",
-                      )}
-                    >
-                      {mode === "light" ? "Light" : "Dark"}
-                    </button>
-                  );
-                })}
               </div>
             </div>
 
-            {/* 8 Three-Color Palette Cards with 3D tilt */}
-            <div className="grid grid-cols-2 gap-3 tablet:grid-cols-4">
+            {/* 12 Curated Luxury Three-Color Palette Cards */}
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
               {COLOUR_PALETTES.map((p) => {
                 const selected = palette === p.id;
                 return (
-                  <TiltCard3D key={p.id} maxTilt={4}>
+                  <TiltCard3D key={p.id} maxTilt={3.5}>
                     <button
                       type="button"
                       aria-pressed={selected}
@@ -879,37 +847,68 @@ export function SettingsClient({
                         applyPaletteToDocument(p.id);
                       }}
                       className={cn(
-                        "flex h-full w-full flex-col gap-3 rounded-2xl border p-3.5 text-left transition cursor-pointer",
+                        "group flex h-full w-full flex-col overflow-hidden rounded-xl border bg-white text-left transition-all duration-200 cursor-pointer",
                         selected
-                          ? "border-[var(--accent-primary)] bg-paper ring-2 ring-[var(--accent-primary)]/25 shadow-[var(--shadow-2)]"
-                          : "border-divider/70 bg-paper/60 hover:border-[var(--accent-secondary)]",
+                          ? "border-primary/45 ring-2 ring-primary/40 shadow-md -translate-y-0.5"
+                          : "border-divider/75 shadow-[0_2px_10px_rgba(23,32,28,0.04)] hover:-translate-y-0.5 hover:border-[var(--accent-secondary)]/60 hover:shadow-md",
                       )}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center -space-x-2" aria-hidden="true">
-                          <span
-                            className="h-6 w-6 rounded-full border-2 border-surface shadow-xs"
-                            style={{ backgroundColor: p.accentPrimary }}
-                          />
-                          <span
-                            className="h-6 w-6 rounded-full border-2 border-surface shadow-xs"
-                            style={{ backgroundColor: p.accentSecondary }}
-                          />
-                          <span
-                            className="h-6 w-6 rounded-full border-2 border-surface shadow-xs"
-                            style={{ backgroundColor: p.accentGlow }}
-                          />
-                        </div>
+                      {/* Editorial 55% / 28% / 17% color band with subtle glass sheen */}
+                      <div className="relative flex h-11 w-full overflow-hidden rounded-t-xl">
+                        <span
+                          className="h-full shrink-0"
+                          style={{ width: "55%", backgroundColor: p.accentPrimary }}
+                        />
+                        <span
+                          className="h-full shrink-0"
+                          style={{ width: "28%", backgroundColor: p.accentSecondary }}
+                        />
+                        <span
+                          className="h-full flex-1"
+                          style={{ backgroundColor: p.accentGlow }}
+                        />
+                        {/* Subtle top glass highlight */}
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0"
+                          style={{
+                            background:
+                              "linear-gradient(180deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.04) 50%, rgba(0,0,0,0.08) 100%)",
+                          }}
+                        />
                         {selected ? (
                           <span
-                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                            style={{ backgroundColor: p.accentPrimary }}
+                            aria-hidden="true"
+                            className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-white/92 text-[10px] font-bold shadow-sm ring-1 ring-black/10 backdrop-blur-sm"
+                            style={{ color: p.accentPrimary }}
                           >
-                            ✓
+                            <svg
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.4"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              className="h-3 w-3"
+                            >
+                              <path d="M3.5 8.5L6.5 11.5L12.5 4.5" />
+                            </svg>
                           </span>
                         ) : null}
                       </div>
-                      <span className="text-xs font-semibold text-ink">{p.label}</span>
+
+                      {/* Crisp white metadata footer */}
+                      <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 bg-white p-3.5">
+                        <span className="truncate text-xs font-semibold leading-snug text-ink">
+                          {p.label}
+                        </span>
+                        <span
+                          title={p.description}
+                          className="truncate whitespace-nowrap text-[10px] font-medium uppercase tracking-[0.08em] text-ink opacity-60"
+                        >
+                          {p.description}
+                        </span>
+                      </div>
                     </button>
                   </TiltCard3D>
                 );

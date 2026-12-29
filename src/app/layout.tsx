@@ -21,6 +21,15 @@ export const metadata: Metadata = {
   title: "TRCKR",
   description: "One calm place to plan any day of any year.",
   manifest: "/manifest.json",
+  icons: {
+    icon: [
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    shortcut: "/favicon.svg",
+    apple: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -32,27 +41,21 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F7F3EC" },
-    { media: "(prefers-color-scheme: dark)", color: "#17201C" },
-  ],
+  themeColor: "#F7F3EC",
 };
 
-// Blocking pre-paint script applies strict 2-mode theme & 8-palette accent instantly.
+// Blocking pre-paint script locks app strictly to Light mode and applies saved 3-color accent palette.
 const themeBootstrapScript = `
 (function() {
   try {
-    var stored = window.localStorage.getItem('trckr-theme');
-    var theme = stored === 'dark' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', theme);
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-      document.documentElement.style.backgroundColor = '#17201C';
-    } else {
-      document.documentElement.classList.remove('dark');
+    document.documentElement.setAttribute('data-theme', 'light');
+    document.documentElement.classList.remove('dark');
+    document.documentElement.style.backgroundColor = '';
+    if (window.localStorage.getItem('trckr-theme') === 'dark') {
+      window.localStorage.setItem('trckr-theme', 'light');
     }
     var palette = window.localStorage.getItem('trckr-palette');
-    var valid = { sage:1, bloom:1, terracotta:1, ocean:1, matcha:1, amber:1, slate:1, berry:1 };
+    var valid = { sage:1, matcha:1, bloom:1, ocean:1, berry:1, amber:1, terracotta:1, slate:1, amethyst:1, aegean:1, rosewood:1, olive:1 };
     var legacy = { peach:'terracotta', mist:'ocean', lavender:'bloom', mint:'matcha', sand:'amber', night:'sage' };
     var resolved = valid[palette] ? palette : (legacy[palette] || 'sage');
     document.documentElement.setAttribute('data-palette', resolved);

@@ -53,31 +53,33 @@ describe("theme helpers", () => {
     expect(isThemeMode(null)).toBe(false);
   });
 
-  it("normalizes unknown values to the schema default ('light')", () => {
-    expect(normalizeThemeMode("dark")).toBe("dark");
+  it("locks theme normalization and toggle helpers strictly to light mode", () => {
+    expect(normalizeThemeMode("dark")).toBe("light");
     expect(normalizeThemeMode("invalid")).toBe("light");
     expect(normalizeThemeMode(undefined)).toBe("light");
-  });
-
-  it("toggles strictly between light and dark", () => {
-    expect(nextThemeMode("light")).toBe("dark");
+    expect(nextThemeMode("light")).toBe("light");
     expect(nextThemeMode("dark")).toBe("light");
-    expect(nextThemeMode("system")).toBe("dark");
+    expect(nextThemeMode("system")).toBe("light");
   });
 
-  it("defines 8 three-color accent palettes and migrates legacy palette IDs", () => {
-    expect(COLOUR_PALETTES).toHaveLength(8);
+  it("defines 12 three-color accent palettes and migrates legacy palette IDs", () => {
+    expect(COLOUR_PALETTES).toHaveLength(12);
     expect(COLOUR_PALETTES.map((p) => p.id)).toEqual([
       "sage",
-      "bloom",
-      "terracotta",
-      "ocean",
       "matcha",
-      "amber",
-      "slate",
+      "bloom",
+      "ocean",
       "berry",
+      "amber",
+      "terracotta",
+      "slate",
+      "amethyst",
+      "aegean",
+      "rosewood",
+      "olive",
     ]);
     for (const p of COLOUR_PALETTES) {
+      expect(p.isDark).toBe(false);
       expect(p.accentPrimary).toMatch(/^#[0-9A-Fa-f]{6}$/);
       expect(p.accentSecondary).toMatch(/^#[0-9A-Fa-f]{6}$/);
       expect(p.accentGlow).toMatch(/^#[0-9A-Fa-f]{6}$/);
