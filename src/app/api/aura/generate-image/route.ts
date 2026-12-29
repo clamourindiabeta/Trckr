@@ -5,6 +5,14 @@ export const runtime = "nodejs";
 
 const CLOUDFLARE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 
+function detectImageMime(base64: string): string {
+  const head = base64.slice(0, 16);
+  if (head.startsWith("iVBOR")) return "image/png";
+  if (head.startsWith("UklGR")) return "image/webp";
+  if (head.startsWith("R0lGOD")) return "image/gif";
+  return "image/jpeg";
+}
+
 export async function POST(request: Request) {
   const supabase = await createClient();
   const {
@@ -97,26 +105,68 @@ export async function POST(request: Request) {
       );
     }
 
-    const json = (await res.json()) as {
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.startsWith("image/")) {
+      const buffer = await res.arrayBuffer();
+      if (buffer.byteLength === 0) {
+        console.error("Aura Cloudflare image returned empty binary payload.");
+        return NextResponse.json(
+          { error: "Aura received an empty image response. Please try again." },
+          { status: 502 },
+        );
+      }
+      const mimeType = contentType.split(";")[0]?.trim() || "image/jpeg";
+      const base64 = Buffer.from(buffer).toString("base64");
+      console.info("[aura/generate-image] success (binary)", {
+        model: CLOUDFLARE_MODEL,
+        mimeType,
+        bytes: buffer.byteLength,
+      });
+      return NextResponse.json({
+        imageUrl: `data:${mimeType};base64,${base64}`,
+        mimeType,
+        prompt,
+      });
+    }
+
+    const json = (await res.json().catch(() => null)) as {
       success?: boolean;
       result?: { image?: string };
       errors?: Array<{ message?: string }>;
-    };
+    } | null;
 
-    const base64Image = json.result?.image;
-    if (!base64Image) {
-      console.error("Aura Cloudflare image missing payload:", JSON.stringify(json).slice(0, 400));
+    const rawImage = json?.result?.image?.trim();
+    if (!rawImage) {
+      const cfError = json?.errors?.[0]?.message;
+      console.error(
+        "Aura Cloudflare image missing result.image:",
+        JSON.stringify(json).slice(0, 600),
+      );
       return NextResponse.json(
-        { error: "Aura received an empty image response. Please try again." },
+        {
+          error:
+            cfError ||
+            "Aura received an empty image response from the image generator. Please try again.",
+        },
         { status: 502 },
       );
     }
 
-    console.info("[aura/generate-image] success", { model: CLOUDFLARE_MODEL });
+    const alreadyDataUrl = rawImage.startsWith("data:image/");
+    const mimeType = alreadyDataUrl
+      ? rawImage.slice(5, rawImage.indexOf(";")) || "image/jpeg"
+      : detectImageMime(rawImage);
+    const imageUrl = alreadyDataUrl ? rawImage : `data:${mimeType};base64,${rawImage}`;
+
+    console.info("[aura/generate-image] success", {
+      model: CLOUDFLARE_MODEL,
+      mimeType,
+      base64Length: rawImage.length,
+    });
 
     return NextResponse.json({
-      imageUrl: `data:image/jpeg;base64,${base64Image}`,
-      mimeType: "image/jpeg",
+      imageUrl,
+      mimeType,
       prompt,
     });
   } catch (err) {

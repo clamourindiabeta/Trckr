@@ -10,9 +10,12 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { AuraLiveCallOverlay } from "@/components/ai/aura-live-call-overlay";
 import { ToastViewport } from "@/components/ui/toast";
 import { useToast } from "@/hooks/use-toast";
+import { useVoiceRecorder } from "@/hooks/use-voice-recorder";
 import type { RagSource } from "@/lib/ai/rag";
+import { useGeminiLiveVoice } from "@/lib/gemini-live-client";
 import { cn } from "@/lib/utils/cn";
 
 export interface TrckrAiChatProps {
@@ -40,8 +43,11 @@ interface ChatMessage {
   grounded?: boolean;
   streaming?: boolean;
   attachments?: MessageAttachmentMeta[];
+  imageUrl?: string;
   generatedImageUrl?: string;
   generatedImagePrompt?: string;
+  generatingImage?: boolean;
+  imageError?: string;
 }
 
 const MAX_ATTACHMENTS = 5;
@@ -49,7 +55,38 @@ const MAX_BINARY_BYTES = 5 * 1024 * 1024; // 5 MB
 const MAX_TEXT_FILE_CHARS = 24_000;
 const TEXT_EXT_RE = /\.(txt|csv|md|markdown|json)$/i;
 const IMAGE_INTENT_RE =
-  /^(?:(?:hey|hi|aura)[,!\s]+)?(?:can\s+you\s+|could\s+you\s+|would\s+you\s+|please\s+)?(?:generate|create|make|draw|paint|design|sketch|render|illustrate)\s+(?:me\s+)?(?:an?\s+)?(?:[\w-]+\s+){0,2}(?:image|picture|photo|illustration|artwork|poster|logo|wallpaper|drawing|sketch|portrait)\b/i;
+  /\b(?:(?:generate|create|make|produce|render|design|paint|illustrate|draw|sketch)\s+(?:me\s+)?(?:an?\s+|the\s+|some\s+)?(?:[\w-]+\s+){0,5}(?:image|picture|pic|photo|photograph|illustration|artwork|art|poster|logo|wallpaper|drawing|sketch|portrait|banner|scene)|(?:the\s+image\s+(?:must|should|needs?\s+to)\s+show|image\s+must\s+show|(?:image|picture|pic|photo|photograph|illustration|drawing|portrait|wallpaper|artwork|sketch)\s+of\s+\S+|show\s+me\s+(?:an?\s+|the\s+)?(?:image|picture|pic|photo|illustration|drawing)))\b/i;
+const DRAW_START_RE =
+  /^(?:(?:hey|hi|aura)[,!\s]+)?(?:can\s+you\s+|could\s+you\s+|would\s+you\s+|please\s+)?(?:draw|sketch|paint)\s+(?!up\b|out\b)(?:me\s+)?\S+/i;
+const NON_IMAGE_VERB_RE =
+  /\b(?:delete|remove|find|search|where\s+is|analyze|explain|read|describe|ocr|scan)\b.*\b(?:image|picture|photo)\b/i;
+
+function isImageIntent(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (NON_IMAGE_VERB_RE.test(trimmed) && !/\b(?:generate|create|make|draw|paint|the\s+image\s+must\s+show)\b/i.test(trimmed)) {
+    return false;
+  }
+  return IMAGE_INTENT_RE.test(trimmed) || DRAW_START_RE.test(trimmed);
+}
+
+const GREETING_SESSION_KEY = "aura-ai-greeting-seed-v1";
+
+function getGreetingForTime(name: string, hour: number, seed: number): string {
+  const pools =
+    hour >= 23 || hour < 5
+      ? [
+          `Late night jam session, ${name}?`,
+          `Up late, ${name}?`,
+          `Night owl mode, ${name}?`,
+        ]
+      : hour < 12
+        ? [`Good morning, ${name}`, `Ready to build, ${name}?`]
+        : hour < 17
+          ? [`Good afternoon, ${name}`, `What are we working on, ${name}?`]
+          : [`Good evening, ${name}`, `Welcome back, ${name}`];
+  return pools[Math.abs(seed) % pools.length]!;
+}
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -357,24 +394,49 @@ function SafeMarkdown({ text }: { text: string }) {
   return <div className="flex flex-col gap-1.5 break-words text-sm text-ink">{blocks}</div>;
 }
 
-function sanitizeMessagesForStorage(list: ChatMessage[]): ChatMessage[] {
-  return list.map((m) => ({
-    id: m.id,
-    role: m.role,
-    content: m.content,
-    ...(m.sources ? { sources: m.sources } : {}),
-    ...(typeof m.grounded === "boolean" ? { grounded: m.grounded } : {}),
-    ...(m.attachments
-      ? {
-          attachments: m.attachments.map(({ id, kind, name, mimeType }) => ({
-            id,
-            kind,
-            name,
-            mimeType,
-          })),
-        }
-      : {}),
-  }));
+const MAX_SAVED_GENERATED_IMAGES = 6;
+
+function sanitizeMessagesForStorage(
+  list: ChatMessage[],
+  includeImages = true,
+  imageBudget?: { remaining: number },
+): ChatMessage[] {
+  // Walk backwards so the newest generated images keep their data URLs first.
+  const out = new Array<ChatMessage>(list.length);
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const m = list[i]!;
+    const rawImg = m.imageUrl || m.generatedImageUrl;
+    const canKeepImg =
+      includeImages &&
+      Boolean(rawImg) &&
+      (!imageBudget || imageBudget.remaining > 0);
+    if (canKeepImg && imageBudget) {
+      imageBudget.remaining -= 1;
+    }
+    out[i] = {
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      ...(m.sources ? { sources: m.sources } : {}),
+      ...(typeof m.grounded === "boolean" ? { grounded: m.grounded } : {}),
+      ...(canKeepImg && rawImg
+        ? { imageUrl: rawImg, generatedImageUrl: rawImg }
+        : {}),
+      ...(m.generatedImagePrompt ? { generatedImagePrompt: m.generatedImagePrompt } : {}),
+      ...(m.imageError ? { imageError: m.imageError } : {}),
+      ...(m.attachments
+        ? {
+            attachments: m.attachments.map(({ id, kind, name, mimeType }) => ({
+              id,
+              kind,
+              name,
+              mimeType,
+            })),
+          }
+        : {}),
+    };
+  }
+  return out;
 }
 
 function deriveConversationTitle(list: ChatMessage[]): string {
@@ -395,14 +457,27 @@ function parseValidMessages(raw: unknown): ChatMessage[] {
         ((m as ChatMessage).role === "user" || (m as ChatMessage).role === "assistant") &&
         typeof (m as ChatMessage).content === "string",
     )
-    .map((m) => ({
-      id: m.id,
-      role: m.role,
-      content: m.content,
-      ...(Array.isArray(m.sources) ? { sources: m.sources } : {}),
-      ...(typeof m.grounded === "boolean" ? { grounded: m.grounded } : {}),
-      ...(Array.isArray(m.attachments) ? { attachments: m.attachments } : {}),
-    }));
+    .map((m) => {
+      const imgUrl =
+        typeof m.imageUrl === "string" && m.imageUrl
+          ? m.imageUrl
+          : typeof m.generatedImageUrl === "string" && m.generatedImageUrl
+            ? m.generatedImageUrl
+            : undefined;
+      return {
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        ...(Array.isArray(m.sources) ? { sources: m.sources } : {}),
+        ...(typeof m.grounded === "boolean" ? { grounded: m.grounded } : {}),
+        ...(Array.isArray(m.attachments) ? { attachments: m.attachments } : {}),
+        ...(imgUrl ? { imageUrl: imgUrl, generatedImageUrl: imgUrl } : {}),
+        ...(typeof m.generatedImagePrompt === "string"
+          ? { generatedImagePrompt: m.generatedImagePrompt }
+          : {}),
+        ...(typeof m.imageError === "string" ? { imageError: m.imageError } : {}),
+      };
+    });
 }
 
 function loadStoredConversations(): ChatConversation[] {
@@ -461,25 +536,41 @@ function loadStoredConversations(): ChatConversation[] {
 
 function saveStoredConversations(conversations: ChatConversation[]): void {
   if (typeof window === "undefined") return;
+  const sorted = conversations
+    .filter((c) => c.messages.length > 0)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_SAVED_CONVERSATIONS);
+
+  const serialize = (includeImages: boolean) => {
+    const budget = { remaining: MAX_SAVED_GENERATED_IMAGES };
+    return sorted.map((c) => ({
+      id: c.id,
+      title: c.title,
+      updatedAt: c.updatedAt,
+      messages: sanitizeMessagesForStorage(c.messages, includeImages, budget),
+    }));
+  };
+
   try {
-    const trimmed = conversations
-      .filter((c) => c.messages.length > 0)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, MAX_SAVED_CONVERSATIONS)
-      .map((c) => ({
-        id: c.id,
-        title: c.title,
-        updatedAt: c.updatedAt,
-        messages: sanitizeMessagesForStorage(c.messages),
-      }));
-    if (trimmed.length === 0) {
+    if (sorted.length === 0) {
       window.localStorage.removeItem(CONVERSATIONS_STORAGE_KEY);
     } else {
-      window.localStorage.setItem(CONVERSATIONS_STORAGE_KEY, JSON.stringify(trimmed));
+      try {
+        window.localStorage.setItem(
+          CONVERSATIONS_STORAGE_KEY,
+          JSON.stringify(serialize(true)),
+        );
+      } catch {
+        // Quota exceeded with base64 images — retry without image blobs so text history always saves.
+        window.localStorage.setItem(
+          CONVERSATIONS_STORAGE_KEY,
+          JSON.stringify(serialize(false)),
+        );
+      }
     }
     window.localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
-    // Ignore quota / privacy mode errors.
+    // Ignore privacy mode / storage errors.
   }
 }
 
@@ -508,6 +599,111 @@ function createMessageId(prefix: "u" | "a", seq: number): string {
   return `${prefix}-${unique}-${seq}`;
 }
 
+const IMAGE_GEN_STATUS_STEPS = [
+  "Creating your image...",
+  "Adding details...",
+  "Almost ready...",
+] as const;
+
+function FourPointSparkleIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+    >
+      <path d="M12 2.25c.4 4.85 4.9 9.35 9.75 9.75-4.85.4-9.35 4.9-9.75 9.75-.4-4.85-4.9-9.35-9.75-9.75 4.85-.4 9.35-4.9 9.75-9.75Z" />
+      <path
+        d="M19.2 3.2c.18 1.55 1.35 2.72 2.9 2.9-1.55.18-2.72 1.35-2.9 2.9-.18-1.55-1.35-2.72-2.9-2.9 1.55-.18 2.72-1.35 2.9-2.9Z"
+        opacity="0.72"
+      />
+    </svg>
+  );
+}
+
+function ImageGenerationCard() {
+  const [stepIndex, setStepIndex] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setStepIndex((prev) => (prev + 1) % IMAGE_GEN_STATUS_STEPS.length);
+    }, 2200);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="relative aspect-square w-full max-w-sm overflow-hidden rounded-2xl border border-black/5 shadow-sm"
+    >
+      {/* Flowing aurora / Gemini-style mesh gradient */}
+      <div className="aura-image-loader-mesh absolute -inset-4" aria-hidden="true" />
+      {/* Sweeping shimmer highlight wave */}
+      <div
+        className="aura-image-loader-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/2"
+        aria-hidden="true"
+      />
+      {/* Centered pulsing 4-point sparkle + cycling status text */}
+      <div className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/70 bg-white/55 shadow-[0_6px_24px_rgba(99,102,241,0.18)] backdrop-blur-md">
+          <FourPointSparkleIcon className="aura-sparkle-pulse h-6 w-6 text-indigo-600" />
+        </div>
+        <p className="rounded-full border border-white/60 bg-white/50 px-3.5 py-1 text-xs font-medium tracking-tight text-slate-800 shadow-xs backdrop-blur-md transition-opacity duration-300">
+          {IMAGE_GEN_STATUS_STEPS[stepIndex]}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function RevealedGeneratedImage({
+  src,
+  alt,
+  onClick,
+  onError,
+}: {
+  src: string;
+  alt: string;
+  onClick: () => void;
+  onError: () => void;
+}) {
+  const [revealed, setRevealed] = useState(false);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group relative block w-full max-w-sm overflow-hidden rounded-2xl border border-black/5 bg-[var(--paper)] shadow-sm cursor-zoom-in sm:max-w-[460px]"
+    >
+      {/* Soft aurora backdrop underneath during the blur-to-sharp crossfade */}
+      <div
+        aria-hidden="true"
+        className={cn(
+          "aura-image-loader-mesh pointer-events-none absolute inset-0 transition-opacity duration-700 ease-out",
+          revealed ? "opacity-0" : "opacity-100",
+        )}
+      />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={alt}
+        onLoad={() => {
+          window.requestAnimationFrame(() => setRevealed(true));
+        }}
+        onError={onError}
+        className={cn(
+          "relative z-10 block max-h-[420px] w-full object-contain transition-[opacity,filter,transform] duration-[600ms] ease-out",
+          revealed
+            ? "scale-100 opacity-100 blur-0 group-hover:scale-[1.015]"
+            : "scale-105 opacity-0 blur-xl",
+        )}
+      />
+    </button>
+  );
+}
+
 export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   const { toasts, show, dismiss } = useToast();
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
@@ -522,6 +718,8 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [imageMode, setImageMode] = useState(false);
+  const [writeMode, setWriteMode] = useState(false);
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
   const [previewImage, setPreviewImage] = useState<{ url: string; prompt?: string } | null>(null);
 
   const hydratedRef = useRef(false);
@@ -538,7 +736,74 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const firstName = displayName?.trim().split(/\s+/)[0] || null;
+  const greetingName = displayName?.trim().split(/\s+/)[0] || "Sambhav";
+  const [greetingText, setGreetingText] = useState<string>(
+    () => `Welcome back, ${greetingName}`,
+  );
+  const voiceRecorder = useVoiceRecorder();
+  const liveVoice = useGeminiLiveVoice();
+
+  const handleToggleMic = async () => {
+    if (loading && !voiceRecorder.recording) return;
+
+    if (!voiceRecorder.recording) {
+      stopSpeech();
+      const err = await voiceRecorder.start();
+      if (err) {
+        show({ message: err, tone: "error" });
+      }
+      return;
+    }
+
+    const blob = await voiceRecorder.stop();
+    if (!blob || blob.size === 0) {
+      show({ message: "No audio captured. Try speaking again.", tone: "neutral" });
+      return;
+    }
+
+    inFlightRef.current = true;
+    setLoading(true);
+    setStatusLabel("Transcribing voice command...");
+
+    try {
+      const formData = new FormData();
+      const ext = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
+      formData.append("audio", blob, `voice.${ext}`);
+      formData.append("pathname", "/ai");
+
+      const res = await fetch("/api/ai/audio", {
+        method: "POST",
+        body: formData,
+      });
+
+      const json = (await res.json().catch(() => ({}))) as {
+        transcript?: string;
+        reply?: string;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        show({
+          message: json.error || "Could not process your voice message.",
+          tone: "error",
+        });
+        return;
+      }
+
+      const transcript = json.transcript?.trim() || "(Voice message)";
+      const reply = json.reply?.trim() || "I heard you—could you say that again?";
+      setMessages((prev) => [
+        ...prev,
+        { id: nextMsgId("u"), role: "user", content: transcript },
+        { id: nextMsgId("a"), role: "assistant", content: reply },
+      ]);
+    } catch {
+      show({ message: "Connection issue while sending voice command.", tone: "error" });
+    } finally {
+      inFlightRef.current = false;
+      setLoading(false);
+    }
+  };
 
   const stopSpeech = () => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -551,7 +816,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     setSpeakingId(null);
   };
 
-  // Restore saved conversations & open the most recent thread on mount.
+  // Restore saved conversations & pick a session-stable time-of-day greeting on mount.
   useEffect(() => {
     const hydrateTimer = window.setTimeout(() => {
       const stored = loadStoredConversations();
@@ -560,6 +825,21 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         setActiveConversationId(stored[0]!.id);
         setMessages(stored[0]!.messages);
       }
+
+      try {
+        const existingSeed = window.sessionStorage.getItem(GREETING_SESSION_KEY);
+        const seed =
+          existingSeed !== null && !Number.isNaN(Number(existingSeed))
+            ? Number(existingSeed)
+            : Math.floor(Math.random() * 100);
+        if (existingSeed === null) {
+          window.sessionStorage.setItem(GREETING_SESSION_KEY, String(seed));
+        }
+        setGreetingText(getGreetingForTime(greetingName, new Date().getHours(), seed));
+      } catch {
+        setGreetingText(getGreetingForTime(greetingName, new Date().getHours(), 0));
+      }
+
       hydratedRef.current = true;
     }, 0);
 
@@ -569,12 +849,17 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (abortRef.current) abortRef.current.abort();
     };
-  }, []);
+  }, [greetingName]);
 
   // Upsert completed messages into the active conversation and persist to localStorage.
   useEffect(() => {
     if (!hydratedRef.current || typeof window === "undefined") return;
-    if (messages.length === 0 || messages.some((m) => m.streaming)) return;
+    if (
+      messages.length === 0 ||
+      messages.some((m) => m.streaming || m.generatingImage)
+    ) {
+      return;
+    }
 
     const persistTimer = window.setTimeout(() => {
       const convId = activeConversationId ?? `chat-${Date.now()}`;
@@ -799,7 +1084,9 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     inFlightRef.current = false;
     setLoading(false);
     setMessages((prev) =>
-      prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+      prev
+        .filter((m) => !m.generatingImage)
+        .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
     );
   };
 
@@ -811,6 +1098,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     setInput("");
     setPendingAttachments([]);
     setImageMode(false);
+    setWriteMode(false);
     setCopiedId(null);
     setHistoryOpen(false);
     resetTextareaHeight();
@@ -826,6 +1114,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     setInput("");
     setPendingAttachments([]);
     setImageMode(false);
+    setWriteMode(false);
     setHistoryOpen(false);
   };
 
@@ -1055,7 +1344,19 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   const generateImageTurn = async (promptText: string, assistantId: string) => {
     const controller = new AbortController();
     abortRef.current = controller;
-    setStatusLabel("Creating your image...");
+    setStatusLabel("Generating image...");
+
+    // Show a dedicated shimmer placeholder bubble immediately.
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: assistantId,
+        role: "assistant",
+        content: "",
+        generatingImage: true,
+        generatedImagePrompt: promptText,
+      },
+    ]);
 
     try {
       const res = await fetch("/api/aura/generate-image", {
@@ -1072,29 +1373,60 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       };
 
       if (!res.ok || !json.imageUrl) {
-        show({
-          message: json.error || "Could not generate that image right now.",
-          tone: "error",
-        });
+        const errMsg =
+          json.error || "Could not generate that image right now. Please try again.";
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: "",
+                  generatingImage: false,
+                  imageError: errMsg,
+                }
+              : m,
+          ),
+        );
+        show({ message: errMsg, tone: "error" });
         return;
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: assistantId,
-          role: "assistant",
-          content: `Here's the image for **${promptText}**:`,
-          generatedImageUrl: json.imageUrl,
-          generatedImagePrompt: json.prompt || promptText,
-        },
-      ]);
+      const resolvedUrl = json.imageUrl;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                content: `Here's the image for **${promptText}**:`,
+                imageUrl: resolvedUrl,
+                generatedImageUrl: resolvedUrl,
+                generatedImagePrompt: json.prompt || promptText,
+                generatingImage: false,
+                imageError: undefined,
+              }
+            : m,
+        ),
+      );
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
+        setMessages((prev) => prev.filter((m) => m.id !== assistantId));
         show({ message: "Image generation cancelled.", tone: "neutral" });
         return;
       }
-      show({ message: "Connection issue while generating image.", tone: "error" });
+      const errMsg = "Connection issue while generating the image. Please try again.";
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                content: "",
+                generatingImage: false,
+                imageError: errMsg,
+              }
+            : m,
+        ),
+      );
+      show({ message: errMsg, tone: "error" });
     } finally {
       abortRef.current = null;
       inFlightRef.current = false;
@@ -1114,7 +1446,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
     const wantsImage =
       attachmentsToSend.length === 0 &&
-      (imageMode || IMAGE_INTENT_RE.test(trimmed));
+      (imageMode || (!writeMode && isImageIntent(trimmed)));
 
     const displayPrompt =
       trimmed || `Analyze ${attachmentsToSend.length === 1 ? attachmentsToSend[0]!.name : "attached files"}`;
@@ -1142,6 +1474,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     setInput("");
     setPendingAttachments([]);
     setImageMode(false);
+    setWriteMode(false);
     resetTextareaHeight();
 
     if (wantsImage) {
@@ -1162,6 +1495,8 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     const idx = messages.findIndex((m) => m.id === assistantMsgId);
     if (idx === -1) return;
 
+    const failedMsg = messages[idx]!;
+
     // Locate the preceding user message.
     let userIdx = -1;
     for (let i = idx - 1; i >= 0; i -= 1) {
@@ -1175,14 +1510,26 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     const precedingUser = messages[userIdx]!;
     const priorHistory = messages.slice(0, userIdx);
     const keptThread = messages.slice(0, userIdx + 1);
+    const retryAsImage = Boolean(
+      failedMsg.imageError ||
+        failedMsg.imageUrl ||
+        failedMsg.generatedImageUrl ||
+        failedMsg.generatedImagePrompt ||
+        isImageIntent(precedingUser.content),
+    );
 
     stopSpeech();
     inFlightRef.current = true;
     setLoading(true);
-    setStatusLabel("Thinking...");
     setMessages(keptThread);
 
     const newAssistantId = nextMsgId("a");
+    if (retryAsImage) {
+      await generateImageTurn(precedingUser.content, newAssistantId);
+      return;
+    }
+
+    setStatusLabel("Thinking...");
     await streamAssistantTurn(precedingUser.content, priorHistory, newAssistantId);
   };
 
@@ -1193,7 +1540,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
   const lastMessage = messages[messages.length - 1];
   const showWaitingPill =
-    loading && !(lastMessage?.role === "assistant" && lastMessage.streaming);
+    loading &&
+    !(
+      lastMessage?.role === "assistant" &&
+      (lastMessage.streaming || lastMessage.generatingImage)
+    );
 
   return (
     <div
@@ -1296,11 +1647,57 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
               />
               <div className="flex max-w-md flex-col gap-1">
                 <h2 className="font-heading text-[1.45rem] font-medium leading-tight tracking-tight text-ink sm:text-3xl">
-                  {firstName ? `How can I help, ${firstName}?` : "How can I help today?"}
+                  {greetingText}
                 </h2>
                 <p className="text-xs leading-snug text-muted sm:text-sm sm:leading-relaxed">
                   Ask general questions, brainstorm ideas, or query your workspace. Personal lookups always cite real Aura records.
                 </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setImageMode(true);
+                    setWriteMode(false);
+                    textareaRef.current?.focus();
+                  }}
+                  className={cn(
+                    "inline-flex min-h-[42px] items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-xs transition hover:-translate-y-0.5 hover:shadow-sm disabled:opacity-55 cursor-pointer sm:px-5 sm:text-sm",
+                    imageMode
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white"
+                      : "border-[var(--divider)] bg-white text-ink hover:border-[var(--accent-primary)]/60",
+                  )}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                    <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" />
+                    <circle cx="7" cy="8" r="1.4" />
+                    <path d="M17.5 13l-3.8-3.8L6.5 16.5" />
+                  </svg>
+                  Generate image
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setWriteMode(true);
+                    setImageMode(false);
+                    textareaRef.current?.focus();
+                  }}
+                  className={cn(
+                    "inline-flex min-h-[42px] items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-xs transition hover:-translate-y-0.5 hover:shadow-sm disabled:opacity-55 cursor-pointer sm:px-5 sm:text-sm",
+                    writeMode
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white"
+                      : "border-[var(--divider)] bg-white text-ink hover:border-[var(--accent-primary)]/60",
+                  )}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                    <path d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5Z" />
+                    <path d="M11.5 5.5l3 3" />
+                  </svg>
+                  Write or edit
+                </button>
               </div>
 
               <div className="grid w-full max-w-2xl grid-cols-1 gap-2 tablet:grid-cols-2 sm:gap-2.5">
@@ -1326,7 +1723,19 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                 const isUser = msg.role === "user";
                 const isCopied = copiedId === msg.id;
                 const isSpeaking = speakingId === msg.id;
-                const showActions = !isUser && !msg.streaming && msg.content.trim().length > 0;
+                const imgSrc = msg.imageUrl || msg.generatedImageUrl;
+                const imgFailed = Boolean(failedImageIds[msg.id]);
+                const looksLikeOrphanedImageCaption =
+                  !isUser &&
+                  !imgSrc &&
+                  !msg.generatingImage &&
+                  !msg.imageError &&
+                  /^Here['’]s the image for\b/i.test(msg.content.trim());
+                const showActions =
+                  !isUser &&
+                  !msg.streaming &&
+                  !msg.generatingImage &&
+                  (msg.content.trim().length > 0 || Boolean(msg.imageError));
 
                 return (
                   <article
@@ -1385,45 +1794,58 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                             className="mt-0.5 h-7 w-7 shrink-0 object-contain drop-shadow-[0_2px_6px_rgba(124,58,237,0.16)]"
                           />
                           <div className="flex min-w-0 flex-1 flex-col gap-2.5 rounded-[22px] rounded-tl-md border border-[var(--divider)]/70 bg-white px-4 py-3.5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
-                            <SafeMarkdown text={msg.content} />
-                            {msg.generatedImageUrl ? (
-                              <div className="flex flex-col items-start gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setPreviewImage({
-                                      url: msg.generatedImageUrl!,
-                                      prompt: msg.generatedImagePrompt,
-                                    })
-                                  }
-                                  className="group relative overflow-hidden rounded-2xl border border-[var(--divider)]/80 bg-[var(--paper)] shadow-sm cursor-zoom-in"
-                                >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={msg.generatedImageUrl}
-                                    alt={msg.generatedImagePrompt || "Generated image"}
-                                    className="max-h-[420px] w-full max-w-[460px] object-contain transition group-hover:scale-[1.01]"
-                                  />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleDownloadGeneratedImage(
-                                      msg.generatedImageUrl!,
-                                      msg.generatedImagePrompt,
-                                    )
-                                  }
-                                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--divider)] bg-[var(--paper)] px-3.5 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] hover:bg-white cursor-pointer"
-                                >
-                                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
-                                    <path d="M10 3.5v9.5" />
-                                    <path d="M6 9.5l4 4 4-4" />
-                                    <path d="M4 16.5h12" />
-                                  </svg>
-                                  Download
-                                </button>
+                            {msg.generatingImage ? (
+                              <ImageGenerationCard />
+                            ) : msg.imageError ? (
+                              <div className="rounded-2xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-xs leading-relaxed text-red-700">
+                                {msg.imageError}
                               </div>
-                            ) : null}
+                            ) : (
+                              <>
+                                {msg.content ? <SafeMarkdown text={msg.content} /> : null}
+                                {imgSrc && !imgFailed ? (
+                                  <div className="flex flex-col items-start gap-2 pt-1">
+                                    <RevealedGeneratedImage
+                                      src={imgSrc}
+                                      alt={msg.generatedImagePrompt || "Generated image"}
+                                      onClick={() =>
+                                        setPreviewImage({
+                                          url: imgSrc,
+                                          prompt: msg.generatedImagePrompt,
+                                        })
+                                      }
+                                      onError={() =>
+                                        setFailedImageIds((prev) => ({
+                                          ...prev,
+                                          [msg.id]: true,
+                                        }))
+                                      }
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDownloadGeneratedImage(
+                                          imgSrc,
+                                          msg.generatedImagePrompt,
+                                        )
+                                      }
+                                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--divider)] bg-[var(--paper)] px-3.5 text-xs font-semibold text-ink transition hover:border-[var(--accent-primary)] hover:bg-white cursor-pointer"
+                                    >
+                                      <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                                        <path d="M10 3.5v9.5" />
+                                        <path d="M6 9.5l4 4 4-4" />
+                                        <path d="M4 16.5h12" />
+                                      </svg>
+                                      Download
+                                    </button>
+                                  </div>
+                                ) : imgFailed || looksLikeOrphanedImageCaption ? (
+                                  <div className="rounded-2xl border border-dashed border-[var(--divider)] bg-[var(--paper)]/70 px-3.5 py-2.5 text-xs text-muted">
+                                    Image preview unavailable — click <span className="font-semibold text-ink">Retry</span> to regenerate it.
+                                  </div>
+                                ) : null}
+                              </>
+                            )}
                             {msg.streaming ? (
                               <span
                                 aria-hidden="true"
@@ -1563,8 +1985,8 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       {/* Fixed pill-shaped message composer (full width matching header & chat container; clears mobile bottom nav & desktop bottom edge) */}
       <footer className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 bg-gradient-to-t from-[var(--bg)] via-[var(--bg)]/80 to-transparent px-4 pt-6 pb-[calc(82px+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 tablet:left-[92px] tablet:z-30 tablet:pt-6 tablet:pb-4 laptop:left-[268px]">
         <div className="flex w-full flex-col items-center gap-1.5">
-          {/* Removable pending attachment thumbnails & file pills */}
-          {pendingAttachments.length > 0 || imageMode ? (
+          {/* Removable pending attachment thumbnails & mode pills */}
+          {pendingAttachments.length > 0 || imageMode || writeMode ? (
             <div className="pointer-events-auto flex w-full flex-wrap items-center gap-2 px-1">
               {imageMode ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700">
@@ -1574,6 +1996,20 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                     aria-label="Turn off image generation mode"
                     onClick={() => setImageMode(false)}
                     className="ml-0.5 rounded-full px-1 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
+
+              {writeMode ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-800">
+                  <span>Write or edit mode</span>
+                  <button
+                    type="button"
+                    aria-label="Turn off write or edit mode"
+                    onClick={() => setWriteMode(false)}
+                    className="ml-0.5 rounded-full px-1 hover:bg-emerald-100 cursor-pointer"
                   >
                     ×
                   </button>
@@ -1666,7 +2102,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                     type="button"
                     onClick={() => {
                       setAttachMenuOpen(false);
-                      setImageMode((v) => !v);
+                      setImageMode((v) => {
+                        const next = !v;
+                        if (next) setWriteMode(false);
+                        return next;
+                      });
                       textareaRef.current?.focus();
                     }}
                     className={cn(
@@ -1685,30 +2125,95 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
               ) : null}
             </div>
 
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={input}
-              disabled={loading}
-              onChange={handleTextareaChange}
-              onPaste={handleTextareaPaste}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendMessage(input);
+            {voiceRecorder.recording ? (
+              <div className="flex flex-1 items-center gap-2.5 px-2 py-2">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+                <span className="text-xs font-semibold tabular-nums text-red-600">
+                  {Math.floor(voiceRecorder.elapsedSec / 60)}:
+                  {String(voiceRecorder.elapsedSec % 60).padStart(2, "0")}
+                </span>
+                <span className="flex items-end gap-0.5" aria-hidden="true">
+                  <span className="h-3 w-0.5 animate-pulse rounded-full bg-red-400" />
+                  <span className="h-4 w-0.5 animate-pulse rounded-full bg-red-500 [animation-delay:120ms]" />
+                  <span className="h-2.5 w-0.5 animate-pulse rounded-full bg-red-400 [animation-delay:240ms]" />
+                  <span className="h-4 w-0.5 animate-pulse rounded-full bg-red-500 [animation-delay:180ms]" />
+                  <span className="h-3 w-0.5 animate-pulse rounded-full bg-red-400 [animation-delay:80ms]" />
+                </span>
+                <span className="hidden truncate text-xs text-muted sm:inline">
+                  Listening... tap mic to send
+                </span>
+              </div>
+            ) : (
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={input}
+                disabled={loading}
+                onChange={handleTextareaChange}
+                onPaste={handleTextareaPaste}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendMessage(input);
+                  }
+                }}
+                placeholder={
+                  imageMode
+                    ? "Describe the image you want to create..."
+                    : writeMode
+                      ? "What would you like to write or edit?"
+                      : "Ask Aura anything..."
                 }
-              }}
-              placeholder={
-                imageMode
-                  ? "Describe the image you want Aura to create..."
-                  : "Ask Aura anything..."
-              }
-              aria-label="Message Aura"
-              maxLength={4000}
-              className="max-h-[144px] min-h-[44px] flex-1 resize-none overflow-y-hidden bg-transparent py-2.5 text-sm leading-6 text-ink placeholder:truncate placeholder:whitespace-nowrap placeholder:text-muted/75 outline-none disabled:opacity-60"
-            />
+                aria-label="Message Aura"
+                maxLength={4000}
+                className="max-h-[144px] min-h-[44px] flex-1 resize-none overflow-y-hidden bg-transparent py-2.5 text-sm leading-6 text-ink placeholder:truncate placeholder:whitespace-nowrap placeholder:text-muted/75 outline-none disabled:opacity-60"
+              />
+            )}
 
-            {loading ? (
+            {/* Live Voice (Gemini Live API) trigger */}
+            {!voiceRecorder.recording ? (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void liveVoice.startCall()}
+                aria-label="Start Live Voice call"
+                title="Live Voice call"
+                className="mb-0.5 flex h-10 w-10 shrink-0 self-end items-center justify-center rounded-full border border-[var(--divider)]/80 bg-[var(--paper)]/75 text-ink/80 transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10 hover:text-[var(--accent-primary)] disabled:opacity-45 cursor-pointer"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                  <path d="M4 13a8 8 0 0 1 16 0" />
+                  <rect x="3" y="13" width="3.5" height="6" rx="1.5" />
+                  <rect x="17.5" y="13" width="3.5" height="6" rx="1.5" />
+                </svg>
+              </button>
+            ) : null}
+
+            {/* Push-to-Talk Mic button */}
+            <button
+              type="button"
+              disabled={loading && !voiceRecorder.recording}
+              onClick={() => void handleToggleMic()}
+              aria-label={voiceRecorder.recording ? "Stop recording and send" : "Record voice command"}
+              title={voiceRecorder.recording ? "Stop & send" : "Push-to-talk mic"}
+              className={cn(
+                "mb-0.5 flex h-10 w-10 shrink-0 self-end items-center justify-center rounded-full border transition disabled:opacity-45 cursor-pointer",
+                voiceRecorder.recording
+                  ? "animate-pulse border-red-400 bg-red-500 text-white ring-4 ring-red-200"
+                  : "border-[var(--divider)]/80 bg-[var(--paper)]/75 text-ink/80 hover:border-[var(--accent-primary)] hover:bg-white hover:text-ink",
+              )}
+            >
+              {voiceRecorder.recording ? (
+                <span className="h-3 w-3 rounded-[3px] bg-white" aria-hidden="true" />
+              ) : (
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                  <rect x="9" y="2.5" width="6" height="11" rx="3" />
+                  <path d="M5 10.5a7 7 0 0 0 14 0" />
+                  <path d="M12 17.5V21" />
+                </svg>
+              )}
+            </button>
+
+            {loading && !voiceRecorder.recording ? (
               <button
                 type="button"
                 onClick={handleStop}
@@ -1717,7 +2222,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                 <span className="h-2.5 w-2.5 rounded-xs bg-ink" aria-hidden="true" />
                 Stop
               </button>
-            ) : (
+            ) : !voiceRecorder.recording ? (
               <button
                 type="submit"
                 disabled={(!input.trim() && pendingAttachments.length === 0) || loading}
@@ -1729,7 +2234,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                   <path d="M5.5 9L10 4.5L14.5 9" />
                 </svg>
               </button>
-            )}
+            ) : null}
           </form>
           <p className="hidden text-[11px] font-medium text-muted/85 sm:block">
             Connected to Tasks · Habits · Finances · Resources
@@ -1878,6 +2383,17 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
           </aside>
         </div>
       ) : null}
+
+      <AuraLiveCallOverlay
+        open={liveVoice.open}
+        state={liveVoice.state}
+        muted={liveVoice.muted}
+        error={liveVoice.error}
+        captions={liveVoice.captions}
+        onToggleMute={liveVoice.toggleMute}
+        onEndCall={liveVoice.endCall}
+        onRetry={() => void liveVoice.startCall()}
+      />
 
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
     </div>

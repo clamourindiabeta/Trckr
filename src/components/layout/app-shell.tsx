@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { AuraCompanionMount } from "@/components/ai/aura-companion-mount";
 import { QuickAddProvider } from "@/components/quick-add/quick-add-context";
 import { DailyCelebrationTrigger } from "@/components/shared/daily-celebration-trigger";
 import { getToday } from "@/lib/dates";
@@ -69,6 +70,7 @@ export function AppShell({
           celebrationPopupsEnabled={celebrationPopupsEnabled}
           birthdayEvents={birthdayEvents}
         />
+        <AuraCompanionMount displayName={profile.display_name} />
       </div>
     </QuickAddProvider>
   );
