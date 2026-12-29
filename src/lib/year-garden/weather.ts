@@ -1,3 +1,4 @@
+import { getCurrentCoordinates } from "./geolocation";
 import type { GardenTimeOfDay, GardenWeather } from "./growth-3d";
 
 export interface LiveWeatherSnapshot {
@@ -89,21 +90,17 @@ export async function fetchLiveLocalWeather(options?: {
     if (cached) return { ok: true, data: cached };
   }
 
-  if (typeof window === "undefined" || !("geolocation" in navigator)) {
-    return { ok: false, error: "Location is unavailable in this browser." };
-  }
-
   try {
-    const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-      navigator.geolocation.getCurrentPosition(resolve, reject, {
-        enableHighAccuracy: false,
-        timeout: 7000,
-        maximumAge: 15 * 60 * 1000,
-      });
+    const coords = await getCurrentCoordinates({
+      timeoutMs: 7000,
+      maximumAgeMs: 15 * 60 * 1000,
     });
+    if (!coords.ok) {
+      return { ok: false, error: coords.error };
+    }
 
-    const lat = position.coords.latitude.toFixed(4);
-    const lon = position.coords.longitude.toFixed(4);
+    const lat = coords.latitude.toFixed(4);
+    const lon = coords.longitude.toFixed(4);
 
     const weatherRes = await fetch(
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,is_day,wind_speed_10m,precipitation&timezone=auto`,
@@ -168,7 +165,7 @@ export async function fetchLiveLocalWeather(options?: {
   } catch {
     return {
       ok: false,
-      error: "Location permission denied — using manual weather mode.",
+      error: "Could not load live weather right now. Using manual weather mode.",
     };
   }
 }

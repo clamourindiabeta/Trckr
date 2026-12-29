@@ -676,7 +676,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   return (
     <div
       data-ai-chat-shell=""
-      className="flex w-full flex-col gap-2.5 px-4 pt-2.5 pb-[calc(12rem+env(safe-area-inset-bottom))] sm:px-6 lg:px-8 tablet:gap-4 tablet:pt-3 tablet:pb-36"
+      className="flex w-full flex-col gap-2.5 px-4 pt-3 pb-[calc(12rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-4 lg:px-8 tablet:gap-4 tablet:pb-36"
     >
       {/* Desktop/tablet header row (hidden on mobile to eliminate duplicate "Aura" heading) */}
       <header className="hidden shrink-0 items-center justify-between gap-3 md:flex">

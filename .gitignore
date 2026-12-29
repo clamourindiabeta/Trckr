@@ -1,4 +1,22 @@
-# Dependencies
+Fix the "location permission denied" error in the Aura app (Next.js / TypeScript / Capacitor Android):
+
+1. Add Required Android Permissions to `AndroidManifest.xml`
+- Open `android/app/src/main/AndroidManifest.xml` and ensure these permissions are declared inside `<manifest>`:
+  - `<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />`
+  - `<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />`
+  - `<uses-feature android:name="android.hardware.location.gps" android:required="false" />`
+
+2. Request Runtime Permission Properly with `@capacitor/geolocation`
+- If running inside Capacitor native (`Capacitor.isNativePlatform()`), use `@capacitor/geolocation` instead of calling `navigator.geolocation` directly.
+- Before calling `Geolocation.getCurrentPosition()`, check and request permissions:
+  1. Call `const status = await Geolocation.checkPermissions();`
+  2. If `status.location !== "granted"` and `status.coarseLocation !== "granted"`, call `await Geolocation.requestPermissions();`
+  3. Only call `Geolocation.getCurrentPosition()` after permission is granted.
+- On web/browser fallback (when not on Capacitor native), continue using `navigator.geolocation.getCurrentPosition()` with a clean error handler.
+
+3. Handle Permanent Denial Gracefully
+- If the permission is denied, show a clear, user-friendly message telling the user to enable Location in their device/browser settings (instead of failing silently or spamming the prompt).
+- After updating, remind me to run `npx cap sync android` and rebuild the app in Android Studio.# Dependencies
 node_modules/
 
 # Next.js build output

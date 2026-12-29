@@ -23,6 +23,7 @@ import {
   normalizeColourPalette,
 } from "@/lib/utils/theme";
 import { validateDisplayName, validateWordOfYear } from "@/lib/validations/onboarding";
+import { getCurrentCoordinates } from "@/lib/year-garden/geolocation";
 import type { UserProfile } from "@/types/profile";
 
 export interface OnboardingWizardProps {
@@ -145,19 +146,18 @@ export function OnboardingWizard({ initialProfile }: OnboardingWizardProps) {
     setAvoidedInput("");
   };
 
-  const handleToggleWeather = () => {
+  const handleToggleWeather = async () => {
     const next = !weatherSync;
     setWeatherSync(next);
     setWeatherStatus(null);
-    if (next && typeof navigator !== "undefined" && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        () => setWeatherStatus("Location enabled for live sky & weather."),
-        () => {
-          setWeatherSync(false);
-          setWeatherStatus("Location declined — you can still pick weather manually.");
-        },
-        { timeout: 6000 },
-      );
+    if (next) {
+      const coords = await getCurrentCoordinates({ timeoutMs: 6000 });
+      if (coords.ok) {
+        setWeatherStatus("Location enabled for live sky & weather.");
+      } else {
+        setWeatherSync(false);
+        setWeatherStatus(coords.error);
+      }
     }
   };
 

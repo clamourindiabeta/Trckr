@@ -6,7 +6,6 @@ import type { BirthdayCalendarEventInput } from "@/lib/dates/celebrations";
 import { normalizeColourPalette } from "@/lib/utils/theme";
 import type { CalendarDate } from "@/types/date";
 import type { UserProfile } from "@/types/profile";
-import { AppHeader } from "./app-header";
 import { MobileBottomNav } from "./mobile-bottom-nav";
 import { SidebarNav } from "./sidebar-nav";
 import { ThemeSync } from "./theme-sync";
@@ -22,8 +21,6 @@ export interface AppShellProps {
 
 export function AppShell({
   profile,
-  email,
-  avatarUrl = null,
   todayStr,
   birthdayEvents = [],
   children,
@@ -60,13 +57,7 @@ export function AppShell({
           wordOfYear={profile.word_of_year}
         />
         <div className="flex min-w-0 flex-1 flex-col overflow-x-clip tablet:pl-[92px] laptop:pl-[268px]">
-          <AppHeader
-            displayName={profile.display_name}
-            email={email}
-            avatarUrl={avatarUrl}
-            timezone={profile.timezone}
-          />
-          <main className="min-w-0 flex-1 pb-24 has-[[data-ai-chat-shell]]:!pb-0 tablet:pb-10">
+          <main className="min-w-0 flex-1 pt-[env(safe-area-inset-top)] pb-24 has-[[data-ai-chat-shell]]:!pb-0 tablet:pb-10">
             {children}
           </main>
         </div>

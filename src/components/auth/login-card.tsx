@@ -1,10 +1,10 @@
 "use client";
 
+import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
-import { SocialLogin } from "@capgo/capacitor-social-login";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createClient } from "@/lib/data/supabase/client";
 import { mapAuthError } from "@/lib/utils/auth-errors";
 import {
@@ -24,15 +24,7 @@ export interface LoginCardProps {
   hasLocalVideo?: boolean;
 }
 
-let socialLoginInitialized = false;
-
-function isGoogleSignInCancelled(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const maybeErr = err as { code?: unknown; message?: unknown };
-  if (maybeErr.code === "USER_CANCELLED") return true;
-  if (typeof maybeErr.message === "string" && /cancel/i.test(maybeErr.message)) return true;
-  return false;
-}
+const NATIVE_AUTH_REDIRECT_URL = "app.aura.life://auth/callback";
 
 const INPUT_CLASS =
   "h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all duration-200 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 disabled:cursor-not-allowed disabled:opacity-55";
@@ -177,6 +169,19 @@ export function LoginCard({
   const busy = isSubmitting || googleLoading;
   const strength = useMemo(() => getPasswordStrength(password), [password]);
 
+  // Clear loading state if the user closes the Chrome Custom Tab without completing sign-in.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    const handlePromise = Browser.addListener("browserFinished", () => {
+      if (active) setGoogleLoading(false);
+    });
+    return () => {
+      active = false;
+      void handlePromise.then((handle) => handle.remove()).catch(() => {});
+    };
+  }, []);
+
   const switchMode = (nextMode: AuthMode) => {
     if (busy) return;
     setMode(nextMode);
@@ -308,49 +313,24 @@ export function LoginCard({
       const supabase = createClient();
 
       if (Capacitor.isNativePlatform()) {
-        const webClientId = process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim();
-        if (!webClientId) {
-          setFormError("Native Google Sign-In is not configured yet.");
-          setGoogleLoading(false);
-          return;
-        }
-
-        if (!socialLoginInitialized) {
-          await SocialLogin.initialize({
-            google: {
-              webClientId,
-              mode: "online",
-            },
-          });
-          socialLoginInitialized = true;
-        }
-
-        const res = await SocialLogin.login({
+        const { data, error } = await supabase.auth.signInWithOAuth({
           provider: "google",
           options: {
-            scopes: ["email", "profile"],
+            redirectTo: NATIVE_AUTH_REDIRECT_URL,
+            skipBrowserRedirect: true,
           },
-        });
-
-        const idToken = res.result.responseType === "online" ? res.result.idToken : null;
-        if (!idToken) {
-          setFormError("Google did not return an ID token. Please try again.");
-          setGoogleLoading(false);
-          return;
-        }
-
-        const { error } = await supabase.auth.signInWithIdToken({
-          provider: "google",
-          token: idToken,
         });
         if (error) {
           setFormError(mapAuthError(error));
           setGoogleLoading(false);
           return;
         }
-
-        router.replace(destination);
-        router.refresh();
+        if (!data?.url) {
+          setFormError("Could not start Google sign-in. Please try again.");
+          setGoogleLoading(false);
+          return;
+        }
+        await Browser.open({ url: data.url });
         return;
       }
 
@@ -366,11 +346,7 @@ export function LoginCard({
         setGoogleLoading(false);
       }
     } catch (err) {
-      if (Capacitor.isNativePlatform() && isGoogleSignInCancelled(err)) {
-        setFormError("Google sign-in was cancelled.");
-      } else {
-        setFormError(mapAuthError(err));
-      }
+      setFormError(mapAuthError(err));
       setGoogleLoading(false);
     }
   };

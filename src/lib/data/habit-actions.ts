@@ -213,3 +213,54 @@ export async function createStarterHabitsAction(): Promise<
   revalidatePath("/progress");
   return { ok: true, count: toInsert.length };
 }
+
+export type DeleteHabitResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string };
+
+/**
+ * Permanently deletes a habit owned by the signed-in user.
+ * Foreign keys on `habit_logs`, `habit_schedules`, and `habit_pauses` use ON DELETE CASCADE.
+ */
+export async function deleteHabitAction(
+  habitId: string,
+): Promise<DeleteHabitResult> {
+  if (!isValidUuid(habitId)) {
+    return { ok: false, error: "This habit could not be found." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Your session expired. Please sign in again." };
+  }
+
+  const { data, error } = await supabase
+    .from("habits")
+    .delete()
+    .eq("id", habitId)
+    .eq("user_id", user.id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, error: mapHabitDbError(error.message) };
+  }
+
+  if (!data) {
+    return {
+      ok: false,
+      error: "This habit no longer exists or you do not have access to delete it.",
+    };
+  }
+
+  revalidatePath("/habits");
+  revalidatePath(`/habits/${habitId}/edit`);
+  revalidatePath("/dashboard");
+  revalidatePath("/calendar");
+  revalidatePath("/progress");
+  return { ok: true, id: habitId };
+}

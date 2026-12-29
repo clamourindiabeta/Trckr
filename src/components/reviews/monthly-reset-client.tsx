@@ -27,10 +27,12 @@ import {
 } from "@/lib/validations/review";
 import type { SupportedDateFormat } from "@/types/date";
 import type { MonthlyResetData } from "@/types/review";
+import { MonthlyWrapStory } from "./monthly-wrap-story";
 
 export interface MonthlyResetClientProps {
   data: MonthlyResetData;
   dateFormat: SupportedDateFormat;
+  autoOpenWrap?: boolean;
 }
 
 function formatGoalAmount(val: number, unit: string | null): string {
@@ -40,7 +42,10 @@ function formatGoalAmount(val: number, unit: string | null): string {
   return `${num} ${unit}`;
 }
 
-export function MonthlyResetClient({ data }: MonthlyResetClientProps) {
+export function MonthlyResetClient({
+  data,
+  autoOpenWrap = false,
+}: MonthlyResetClientProps) {
   const router = useRouter();
   const { toasts, show, dismiss } = useToast();
 
@@ -65,6 +70,7 @@ export function MonthlyResetClient({ data }: MonthlyResetClientProps) {
     data.review?.completed_at ?? null,
   );
   const [saving, setSaving] = useState(false);
+  const [wrapOpen, setWrapOpen] = useState(autoOpenWrap);
 
   if (data.monthStart !== prevMonth) {
     setPrevMonth(data.monthStart);
@@ -244,6 +250,15 @@ export function MonthlyResetClient({ data }: MonthlyResetClientProps) {
             <Button
               size="sm"
               variant="secondary"
+              onClick={() => setWrapOpen(true)}
+              className="rounded-full"
+            >
+              Play Wrap
+            </Button>
+
+            <Button
+              size="sm"
+              variant="secondary"
               onClick={() => void handleShareWrapped()}
               className="rounded-full"
             >
@@ -395,11 +410,23 @@ export function MonthlyResetClient({ data }: MonthlyResetClientProps) {
         <article className="flex flex-col justify-between gap-5 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-5 pb-5 pt-3 shadow-[var(--shadow-1)] backdrop-blur-xl tablet:px-6">
           <div className="mx-auto h-1.5 w-11 rounded-full bg-divider/90" aria-hidden="true" />
 
-          <div>
-            <h2 className="font-heading text-xl font-medium text-ink">
-              Month Wrapped Summary
-            </h2>
-            <p className="text-xs text-muted">At a glance · {monthLabel}</p>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-heading text-xl font-medium text-ink">
+                Month Wrapped Summary
+              </h2>
+              <p className="text-xs text-muted">At a glance · {monthLabel}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWrapOpen(true)}
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--accent-primary)] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 cursor-pointer"
+            >
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" className="h-3 w-3">
+                <path d="M4.5 2.8v10.4L13 8 4.5 2.8Z" />
+              </svg>
+              Play Wrap
+            </button>
           </div>
 
           {/* 4 visual stat tiles */}
@@ -725,6 +752,15 @@ export function MonthlyResetClient({ data }: MonthlyResetClientProps) {
           </div>
         </article>
       </section>
+
+      <MonthlyWrapStory
+        open={wrapOpen}
+        data={data}
+        monthLabel={monthLabel}
+        rating={rating}
+        onClose={() => setWrapOpen(false)}
+        onToast={(message, tone) => show({ message, tone: tone ?? "success" })}
+      />
 
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
     </div>

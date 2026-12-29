@@ -16,6 +16,7 @@ export default async function MonthlyResetPage({
 }: MonthlyResetPageProps) {
   const params = await searchParams;
   const rawMonth = typeof params.month === "string" ? params.month : undefined;
+  const autoOpenWrap = params.wrap === "1";
 
   const [result, { profile }] = await Promise.all([
     getMonthlyResetData(rawMonth),
@@ -42,7 +43,11 @@ export default async function MonthlyResetPage({
 
   return (
     <PageContainer size="wide">
-      <MonthlyResetClient data={result.data} dateFormat={dateFormat} />
+      <MonthlyResetClient
+        data={result.data}
+        dateFormat={dateFormat}
+        autoOpenWrap={autoOpenWrap}
+      />
     </PageContainer>
   );
 }

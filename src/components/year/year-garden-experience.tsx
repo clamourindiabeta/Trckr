@@ -178,7 +178,7 @@ export function YearGardenExperience({
     <div
       className={cn(
         "relative flex flex-col gap-3 pb-6 pt-2",
-        viewMode === "3d" && "pointer-events-none min-h-[calc(100svh-120px)] justify-between",
+        viewMode === "3d" && "pointer-events-none min-h-[calc(100dvh-2rem)] justify-between",
       )}
     >
       {/* Full-bleed edge-to-edge 3D diorama behind Sidebar, Top Navbar & Header Card */}
@@ -196,6 +196,7 @@ export function YearGardenExperience({
             timeOfDay={timeOfDay}
             cameraMode={cameraMode}
             exploreMode={exploreMode}
+            interactionDisabled={Boolean(selectedDay)}
             wateringActive={false}
             selectedMonthIndex={selectedMonthIndex}
             resetSignal={resetSignal}
@@ -714,11 +715,20 @@ export function YearGardenExperience({
               </div>
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setSelectedDay(null)}>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setSelectedDay(null);
+                }}
+              >
                 Close
               </Button>
               <Button
-                onClick={() => {
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
                   const d = selectedDay.localDate;
                   setSelectedDay(null);
                   openQuickAdd("task", { dueDate: d });

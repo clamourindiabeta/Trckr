@@ -6,13 +6,18 @@ import { useState, type FormEvent } from "react";
 import { Card } from "@/components/shared/card";
 import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
+import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { PriorityIndicator } from "@/components/ui/priority-indicator";
 import { Radio, RadioGroup } from "@/components/ui/radio";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { PRIORITY_META, PRIORITY_ORDER, type PriorityLevel } from "@/lib/priority";
-import { createHabitAction, updateHabitAction } from "@/lib/data/habit-actions";
+import {
+  createHabitAction,
+  deleteHabitAction,
+  updateHabitAction,
+} from "@/lib/data/habit-actions";
 import {
   HABIT_WEEKDAYS,
   validateHabitInput,
@@ -72,6 +77,8 @@ export function HabitForm({
   const [fieldErrors, setFieldErrors] = useState<HabitFieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const toggleWeekday = (dayValue: number) => {
     setWeekdays((prev) =>
@@ -131,6 +138,28 @@ export function HabitForm({
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (deleting || !initialHabit) return;
+    setDeleting(true);
+    setFormError(null);
+    try {
+      const result = await deleteHabitAction(initialHabit.id);
+      if (!result.ok) {
+        setFormError(result.error);
+        setConfirmDeleteOpen(false);
+        return;
+      }
+      setConfirmDeleteOpen(false);
+      router.replace("/habits?deleted=1");
+      router.refresh();
+    } catch {
+      setFormError("No connection right now. Please try again.");
+      setConfirmDeleteOpen(false);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -364,24 +393,71 @@ export function HabitForm({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-divider pt-5">
-          <Link
-            href="/habits"
-            className="inline-flex min-h-[44px] items-center justify-center rounded-[var(--radius-input)] border border-divider bg-surface px-5 text-sm font-semibold text-ink hover:bg-surface-raised"
-          >
-            Cancel
-          </Link>
-          <Button type="submit" loading={submitting}>
-            {submitting
-              ? mode === "edit"
-                ? "Saving…"
-                : "Creating…"
-              : mode === "edit"
-                ? "Save changes"
-                : "Create habit"}
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-divider pt-5">
+          {mode === "edit" && initialHabit ? (
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={submitting || deleting}
+              onClick={() => setConfirmDeleteOpen(true)}
+            >
+              Delete habit
+            </Button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <Link
+              href="/habits"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-[var(--radius-input)] border border-divider bg-surface px-5 text-sm font-semibold text-ink hover:bg-surface-raised"
+            >
+              Cancel
+            </Link>
+            <Button type="submit" loading={submitting} disabled={deleting}>
+              {submitting
+                ? mode === "edit"
+                  ? "Saving…"
+                  : "Creating…"
+                : mode === "edit"
+                  ? "Save changes"
+                  : "Create habit"}
+            </Button>
+          </div>
         </div>
       </form>
+
+      <Dialog
+        open={confirmDeleteOpen}
+        onClose={() => {
+          if (!deleting) setConfirmDeleteOpen(false);
+        }}
+        title="Delete habit?"
+        description={
+          initialHabit
+            ? `Permanently delete "${initialHabit.name}" and all of its check-in history? This cannot be undone.`
+            : "Permanently delete this habit and all of its check-in history?"
+        }
+      >
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={deleting}
+            onClick={() => setConfirmDeleteOpen(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            loading={deleting}
+            onClick={() => void handleConfirmDelete()}
+          >
+            {deleting ? "Deleting…" : "Delete habit"}
+          </Button>
+        </div>
+      </Dialog>
     </Card>
   );
 }

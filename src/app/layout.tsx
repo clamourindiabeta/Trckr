@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, Manrope } from "next/font/google";
 import type { ReactNode } from "react";
+import { CapacitorAuthListener } from "@/components/auth/capacitor-auth-listener";
+import { CapacitorBackButton } from "@/components/layout/capacitor-back-button";
 import { PwaInstallPrompt } from "@/components/pwa/install-prompt";
 import "./globals.css";
 
@@ -83,6 +85,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="antialiased bg-bg text-ink font-sans">
         {children}
+        <CapacitorAuthListener />
+        <CapacitorBackButton />
         <PwaInstallPrompt />
       </body>
     </html>

@@ -16,6 +16,7 @@ interface HabitsPageProps {
 export default async function HabitsPage({ searchParams }: HabitsPageProps) {
   const params = await searchParams;
   const justSaved = params.saved === "1";
+  const justDeleted = params.deleted === "1";
   const rawDate = typeof params.date === "string" ? params.date : undefined;
 
   const [{ profile }, today, listResult] = await Promise.all([
@@ -45,6 +46,7 @@ export default async function HabitsPage({ searchParams }: HabitsPageProps) {
         dailyError={dailyResult.error}
         listError={listResult.error}
         justSaved={justSaved}
+        justDeleted={justDeleted}
       />
     </PageContainer>
   );

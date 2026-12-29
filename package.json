@@ -12,8 +12,10 @@
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/browser": "^9.0.3",
     "@capacitor/core": "^9.2.1",
-    "@capgo/capacitor-social-login": "^9.0.3",
+    "@capacitor/geolocation": "^9.0.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
     "@types/three": "^0.188.0",

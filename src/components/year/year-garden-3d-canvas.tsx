@@ -31,6 +31,7 @@ export interface YearGarden3DCanvasProps {
   timeOfDay: GardenTimeOfDay;
   cameraMode: GardenCameraMode;
   exploreMode: boolean;
+  interactionDisabled?: boolean;
   wateringActive: boolean;
   selectedMonthIndex: number | null;
   resetSignal: number;
@@ -167,6 +168,7 @@ export function YearGarden3DCanvas({
   timeOfDay,
   cameraMode,
   exploreMode,
+  interactionDisabled = false,
   wateringActive,
   selectedMonthIndex,
   resetSignal,
@@ -182,6 +184,7 @@ export function YearGarden3DCanvas({
   const timeRef = useRef(timeOfDay);
   const cameraModeRef = useRef(cameraMode);
   const exploreRef = useRef(exploreMode);
+  const interactionDisabledRef = useRef(interactionDisabled);
   const wateringRef = useRef(wateringActive);
   const selectedMonthRef = useRef(selectedMonthIndex);
   const onSelectMonthRef = useRef(onSelectMonth);
@@ -209,6 +212,9 @@ export function YearGarden3DCanvas({
     }
     exploreRef.current = exploreMode;
   }, [exploreMode]);
+  useEffect(() => {
+    interactionDisabledRef.current = interactionDisabled;
+  }, [interactionDisabled]);
   useEffect(() => {
     if (wateringActive && !wateringRef.current) {
       popReplayAtRef.current = performance.now();
@@ -874,6 +880,7 @@ export function YearGarden3DCanvas({
     let lastLookY = 0;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (interactionDisabledRef.current) return;
       const target = e.target as HTMLElement | null;
       if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) return;
       keysPressed.add(e.key.toLowerCase());
@@ -889,6 +896,7 @@ export function YearGarden3DCanvas({
     const pointer = new THREE.Vector2();
     let downX = 0;
     let downY = 0;
+    let pointerStartedOnCanvas = false;
 
     const updatePointer = (ev: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -898,6 +906,12 @@ export function YearGarden3DCanvas({
     };
 
     const onMove = (ev: PointerEvent) => {
+      if (interactionDisabledRef.current) {
+        hoverBox.visible = false;
+        setHovered(null);
+        return;
+      }
+
       if (exploreRef.current && looking) {
         const dx = ev.clientX - lastLookX;
         const dy = ev.clientY - lastLookY;
@@ -941,6 +955,11 @@ export function YearGarden3DCanvas({
     };
 
     const onPointerDown = (ev: PointerEvent) => {
+      if (interactionDisabledRef.current) {
+        pointerStartedOnCanvas = false;
+        return;
+      }
+      pointerStartedOnCanvas = ev.target === renderer.domElement;
       downX = ev.clientX;
       downY = ev.clientY;
       if (exploreRef.current) {
@@ -950,8 +969,17 @@ export function YearGarden3DCanvas({
       }
     };
 
-    const onPointerUp = (ev: PointerEvent) => {
+    const onWindowPointerUp = () => {
       looking = false;
+    };
+
+    const onCanvasPointerUp = (ev: PointerEvent) => {
+      looking = false;
+      if (!pointerStartedOnCanvas || interactionDisabledRef.current) {
+        pointerStartedOnCanvas = false;
+        return;
+      }
+      pointerStartedOnCanvas = false;
       if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
@@ -988,7 +1016,8 @@ export function YearGarden3DCanvas({
 
     renderer.domElement.addEventListener("pointermove", onMove);
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointerup", onPointerUp);
+    renderer.domElement.addEventListener("pointerup", onCanvasPointerUp);
+    window.addEventListener("pointerup", onWindowPointerUp);
 
     const onResize = () => {
       if (!container) return;
@@ -1237,9 +1266,10 @@ export function YearGarden3DCanvas({
       resizeObserver?.disconnect();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointerup", onWindowPointerUp);
       renderer.domElement.removeEventListener("pointermove", onMove);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      renderer.domElement.removeEventListener("pointerup", onCanvasPointerUp);
       controls.dispose();
       disposables.forEach((d) => d.dispose());
       renderer.dispose();
@@ -1251,7 +1281,7 @@ export function YearGarden3DCanvas({
 
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden">
-      {hovered ? (
+      {hovered && !interactionDisabled ? (
         <div
           className="pointer-events-none absolute z-30 rounded-xl border border-[var(--glass-border)] bg-[var(--card)]/92 px-3 py-2 text-xs text-[var(--ink)] shadow-lg backdrop-blur-md"
           style={{

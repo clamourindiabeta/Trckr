@@ -382,7 +382,7 @@ export function DashboardClient({
       <section
         ref={heroRef}
         aria-label="Daily scene and greeting"
-        className="relative -mt-[62px] flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-[80px] tablet:pt-[86px] md:min-h-[440px] md:pb-14 lg:min-h-[480px] lg:pb-14 lg:pt-[92px] xl:min-h-[500px]"
+        className="relative flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-6 tablet:pt-7 md:min-h-[440px] md:pb-14 lg:min-h-[480px] lg:pb-14 lg:pt-8 xl:min-h-[500px]"
       >
 
         {/* Row 2: matches Daily Brief / Bento Grid container edge-for-edge */}

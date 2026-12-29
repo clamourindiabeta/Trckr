@@ -5,11 +5,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { PriorityIndicator } from "@/components/ui/priority-indicator";
 import { ToastViewport } from "@/components/ui/toast";
 import { useToast } from "@/hooks/use-toast";
-import { createStarterHabitsAction } from "@/lib/data/habit-actions";
+import {
+  createStarterHabitsAction,
+  deleteHabitAction,
+} from "@/lib/data/habit-actions";
 import type { HabitsPageStats } from "@/lib/data/habit-tracking";
 import { setHabitCompletionAction } from "@/lib/data/habit-tracking-actions";
 import {
@@ -40,6 +44,7 @@ export interface HabitsRedesignClientProps {
   dailyError: string | null;
   listError: string | null;
   justSaved: boolean;
+  justDeleted?: boolean;
 }
 
 type HabitsTab = "today" | "grid" | "manage";
@@ -68,11 +73,13 @@ export function HabitsRedesignClient({
   dailyError,
   listError,
   justSaved,
+  justDeleted = false,
 }: HabitsRedesignClientProps) {
   const router = useRouter();
   const { toasts, show, dismiss } = useToast();
 
   const [activeTab, setActiveTab] = useState<HabitsTab>("today");
+  const [habitsList, setHabitsList] = useState<Habit[]>(allHabits);
   const [items, setItems] = useState<DailyHabitItem[]>(dailyItems);
   const [doneMap, setDoneMap] = useState<Record<string, Record<string, boolean>>>(
     stats.doneByHabitDate,
@@ -82,10 +89,14 @@ export function HabitsRedesignClient({
   );
   const [prevKey, setPrevKey] = useState(`${selectedDate}|${dailyItems.length}`);
   const [prevStatsRef, setPrevStatsRef] = useState(stats);
+  const [prevAllHabitsRef, setPrevAllHabitsRef] = useState(allHabits);
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(new Set());
   const [poppingId, setPoppingId] = useState<string | null>(null);
   const [addingStarters, setAddingStarters] = useState(false);
+  const [habitToDelete, setHabitToDelete] = useState<Habit | null>(null);
+  const [deletingHabitId, setDeletingHabitId] = useState<string | null>(null);
   const savedToastShownRef = useRef(false);
+  const deletedToastShownRef = useRef(false);
 
   // Trigger luxury floating toast once for ?saved=1 instead of a clunky layout-shifting inline banner.
   useEffect(() => {
@@ -94,6 +105,13 @@ export function HabitsRedesignClient({
       show({ message: "Habit saved", tone: "success", durationMs: 3200 });
     }
   }, [justSaved, show]);
+
+  useEffect(() => {
+    if (justDeleted && !deletedToastShownRef.current) {
+      deletedToastShownRef.current = true;
+      show({ message: "Habit deleted", tone: "success", durationMs: 3200 });
+    }
+  }, [justDeleted, show]);
 
   // Keep developer RPC fallback quiet in production UI.
   useEffect(() => {
@@ -106,10 +124,13 @@ export function HabitsRedesignClient({
 
   if (
     stats !== prevStatsRef ||
+    allHabits !== prevAllHabitsRef ||
     `${selectedDate}|${dailyItems.length}` !== prevKey
   ) {
     setPrevStatsRef(stats);
+    setPrevAllHabitsRef(allHabits);
     setPrevKey(`${selectedDate}|${dailyItems.length}`);
+    setHabitsList(allHabits);
     setItems(dailyItems);
     setDoneMap(stats.doneByHabitDate);
     setHabitStreaks(stats.habitStreaks);
@@ -234,9 +255,58 @@ export function HabitsRedesignClient({
     }
   };
 
+  const handleConfirmDelete = async () => {
+    const target = habitToDelete;
+    if (!target || deletingHabitId) return;
+
+    const prevHabits = habitsList;
+    const prevItems = items;
+    const prevDoneMap = doneMap;
+    const prevStreaks = habitStreaks;
+
+    setDeletingHabitId(target.id);
+    setHabitToDelete(null);
+
+    // Optimistically remove from Manage, Today, and 7-Day Grid immediately.
+    setHabitsList((prev) => prev.filter((h) => h.id !== target.id));
+    setItems((prev) => prev.filter((row) => row.habit.id !== target.id));
+    setDoneMap((prev) => {
+      const next = { ...prev };
+      delete next[target.id];
+      return next;
+    });
+    setHabitStreaks((prev) => {
+      const next = { ...prev };
+      delete next[target.id];
+      return next;
+    });
+
+    try {
+      const result = await deleteHabitAction(target.id);
+      if (!result.ok) {
+        setHabitsList(prevHabits);
+        setItems(prevItems);
+        setDoneMap(prevDoneMap);
+        setHabitStreaks(prevStreaks);
+        show({ message: result.error, tone: "error" });
+        return;
+      }
+      show({ message: `Deleted "${target.name}".`, tone: "success" });
+      router.refresh();
+    } catch {
+      setHabitsList(prevHabits);
+      setItems(prevItems);
+      setDoneMap(prevDoneMap);
+      setHabitStreaks(prevStreaks);
+      show({ message: "No connection right now. Please try again.", tone: "error" });
+    } finally {
+      setDeletingHabitId(null);
+    }
+  };
+
   const activeHabits = useMemo(
-    () => allHabits.filter((h) => h.status === "active"),
-    [allHabits],
+    () => habitsList.filter((h) => h.status === "active"),
+    [habitsList],
   );
 
   // Progress ring math
@@ -463,7 +533,7 @@ export function HabitsRedesignClient({
       </section>
 
       {/* EMPTY STATE (No habits exist yet) */}
-      {allHabits.length === 0 ? (
+      {habitsList.length === 0 ? (
         <div className="flex flex-col items-center gap-4 rounded-[28px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-6 py-12 text-center shadow-[var(--shadow-1)] backdrop-blur-xl">
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-sage-soft text-sage-deep">
             <HabitIcon icon="leaf" className="h-8 w-8" />
@@ -495,7 +565,7 @@ export function HabitsRedesignClient({
       ) : null}
 
       {/* TAB 1: TODAY'S PASTEL CARD GRID */}
-      {allHabits.length > 0 && activeTab === "today" ? (
+      {habitsList.length > 0 && activeTab === "today" ? (
         <div className="flex flex-col gap-4">
           {items.length === 0 ? (
             <div className="rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-6 py-10 text-center text-sm text-muted backdrop-blur-xl">
@@ -645,7 +715,7 @@ export function HabitsRedesignClient({
       ) : null}
 
       {/* TAB 2: 7-DAY GRID MATRIX */}
-      {allHabits.length > 0 && activeTab === "grid" ? (
+      {habitsList.length > 0 && activeTab === "grid" ? (
         <section
           aria-label="7-day habit grid"
           className="overflow-x-auto rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] p-5 shadow-[var(--shadow-1)] backdrop-blur-xl"
@@ -739,12 +809,12 @@ export function HabitsRedesignClient({
       ) : null}
 
       {/* TAB 3: MANAGE VIEW */}
-      {allHabits.length > 0 && activeTab === "manage" ? (
+      {habitsList.length > 0 && activeTab === "manage" ? (
         <section
           aria-label="Manage all habits"
           className="divide-y divide-divider rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] shadow-[var(--shadow-1)] backdrop-blur-xl"
         >
-          {allHabits.map((habit) => (
+          {habitsList.map((habit) => (
             <div
               key={habit.id}
               className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
@@ -774,16 +844,75 @@ export function HabitsRedesignClient({
                 </div>
               </div>
 
-              <Link
-                href={`/habits/${habit.id}/edit`}
-                className="inline-flex min-h-[44px] items-center rounded-full border border-divider bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface-raised"
-              >
-                Edit
-              </Link>
+              <div className="flex shrink-0 items-center gap-2">
+                <Link
+                  href={`/habits/${habit.id}/edit`}
+                  className="inline-flex min-h-[44px] items-center rounded-full border border-divider bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface-raised"
+                >
+                  Edit
+                </Link>
+                <button
+                  type="button"
+                  aria-label={`Delete ${habit.name}`}
+                  title={`Delete ${habit.name}`}
+                  disabled={deletingHabitId === habit.id}
+                  onClick={() => setHabitToDelete(habit)}
+                  className="inline-flex h-[44px] w-[44px] items-center justify-center rounded-full border border-divider bg-surface text-muted transition hover:border-danger/40 hover:bg-danger-bg hover:text-danger disabled:opacity-50 cursor-pointer"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="h-4 w-4"
+                  >
+                    <path d="M3 6h18" />
+                    <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                  </svg>
+                </button>
+              </div>
             </div>
           ))}
         </section>
       ) : null}
+
+      <Dialog
+        open={Boolean(habitToDelete)}
+        onClose={() => {
+          if (!deletingHabitId) setHabitToDelete(null);
+        }}
+        title="Delete habit?"
+        description={
+          habitToDelete
+            ? `Permanently delete "${habitToDelete.name}" and all of its check-in history? This cannot be undone.`
+            : "Permanently delete this habit?"
+        }
+      >
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={Boolean(deletingHabitId)}
+            onClick={() => setHabitToDelete(null)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            loading={Boolean(deletingHabitId)}
+            onClick={() => void handleConfirmDelete()}
+          >
+            Delete habit
+          </Button>
+        </div>
+      </Dialog>
 
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
     </div>

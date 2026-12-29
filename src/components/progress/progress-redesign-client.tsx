@@ -1,8 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
-import { useQuickAdd } from "@/components/quick-add/quick-add-context";
+import { useMemo, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import type { ContributionHeatmapData } from "@/lib/data/progress-heatmap";
 import { cn } from "@/lib/utils/cn";
@@ -118,9 +118,21 @@ function InsightGlyph({ id }: { id: "best-day" | "peak-habit" | "gap" | "tip" })
 
 export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClientProps) {
   const router = useRouter();
-  const { openQuickAdd } = useQuickAdd();
+  const [isPending, startTransition] = useTransition();
+  const [pendingPeriod, setPendingPeriod] = useState<ProgressPeriod | null>(null);
   const [activeTab, setActiveTab] = useState<ProgressTab>("overview");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  const activePeriod: ProgressPeriod = isPending && pendingPeriod ? pendingPeriod : data.period;
+
+  const handleSelectPeriod = (nextPeriod: ProgressPeriod) => {
+    if (nextPeriod === activePeriod) return;
+    setPendingPeriod(nextPeriod);
+    setHoveredIdx(null);
+    startTransition(() => {
+      router.push(`/progress?period=${nextPeriod}`, { scroll: false });
+    });
+  };
 
   const analytics = data.analytics;
   const momentumScore = analytics?.momentumScore ?? Math.round(data.periodAveragePct ?? 0);
@@ -167,6 +179,18 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
     () => buildPolyline(trajectory, (p) => p.tasksPct, chartW, chartH, 16, 18),
     [trajectory],
   );
+
+  const rangeLabel = useMemo(() => {
+    const fmt = (iso: string, opts: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat("en-GB", { ...opts, timeZone: "UTC" }).format(
+        new Date(`${iso}T12:00:00Z`),
+      );
+    if (data.period === "year") return data.range.start.slice(0, 4);
+    if (data.period === "month") {
+      return fmt(data.range.start, { month: "long", year: "numeric" });
+    }
+    return `${fmt(data.range.start, { day: "numeric", month: "short" })} – ${fmt(data.range.end, { day: "numeric", month: "short" })}`;
+  }, [data.period, data.range.start, data.range.end]);
 
   const deltaLabel =
     data.deltaPoints !== null
@@ -216,11 +240,11 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
                 <button
                   key={opt.id}
                   type="button"
-                  aria-pressed={data.period === opt.id}
-                  onClick={() => router.push(`/progress?period=${opt.id}`)}
+                  aria-pressed={activePeriod === opt.id}
+                  onClick={() => handleSelectPeriod(opt.id)}
                   className={cn(
-                    "min-h-[44px] rounded-full px-3.5 text-xs font-semibold transition cursor-pointer",
-                    data.period === opt.id
+                    "min-h-[40px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold transition sm:min-h-[44px] cursor-pointer",
+                    activePeriod === opt.id
                       ? "bg-[var(--glass-pill-active)] text-ink shadow-[var(--shadow-1)]"
                       : "text-muted hover:text-ink",
                   )}
@@ -230,6 +254,16 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
               ))}
             </div>
 
+            <Link
+              href="/monthly-reset?wrap=1"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92"
+            >
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" className="h-3 w-3">
+                <path d="M4.5 2.8v10.4L13 8 4.5 2.8Z" />
+              </svg>
+              Monthly Wrap
+            </Link>
+
             <Button
               size="sm"
               variant="secondary"
@@ -237,14 +271,6 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
               className="rounded-full"
             >
               Export PDF
-            </Button>
-
-            <Button
-              size="sm"
-              onClick={() => openQuickAdd("task")}
-              className="rounded-full"
-            >
-              + Log entry
             </Button>
           </div>
         </div>
@@ -264,7 +290,11 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
       {/* TOP ROW: FULL-WIDTH OVERVIEW SUMMARY */}
       <section
         aria-label="Overview summary"
-        className="flex flex-col gap-4 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-5 pb-5 pt-3 shadow-[var(--shadow-1)] backdrop-blur-xl tablet:px-6"
+        aria-busy={isPending}
+        className={cn(
+          "flex flex-col gap-4 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-5 pb-5 pt-3 shadow-[var(--shadow-1)] backdrop-blur-xl transition-opacity tablet:px-6",
+          isPending && "opacity-70",
+        )}
       >
         <div className="mx-auto h-1.5 w-12 rounded-full bg-divider/90" aria-hidden="true" />
 
@@ -294,7 +324,9 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
             </div>
             <div className="flex flex-col">
               <span className="text-sm font-semibold text-ink">Momentum Score</span>
-              <span className="tabular-nums text-xs text-muted">{deltaLabel}</span>
+              <span className="tabular-nums text-xs text-muted">
+                {rangeLabel} · {deltaLabel}
+              </span>
             </div>
           </div>
 
@@ -323,23 +355,23 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
             ].map((tile) => (
               <div
                 key={tile.label}
-                className="flex flex-col gap-0.5 rounded-2xl border border-divider/60 bg-bg/55 px-3.5 py-2.5"
+                className="flex min-h-fit flex-col gap-0.5 rounded-2xl border border-divider/60 bg-bg/55 px-3.5 py-2.5"
               >
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">
                   {tile.label}
                 </span>
-                <span className="tabular-nums font-heading text-lg font-medium text-ink">
+                <span className="tabular-nums font-heading text-lg font-medium leading-tight text-ink">
                   {tile.value}
                 </span>
               </div>
             ))}
           </div>
 
-          {/* Right: View switcher tabs */}
+          {/* Right: View switcher tabs (single horizontal row on mobile, smooth overflow scroll if very narrow) */}
           <div
             role="tablist"
             aria-label="Progress views"
-            className="inline-flex w-fit flex-wrap items-center gap-1 rounded-full bg-divider/45 p-1 print:hidden"
+            className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-full bg-divider/45 p-1 sm:w-fit print:hidden"
           >
             {VIEW_TABS.map((tab) => (
               <button
@@ -349,7 +381,7 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
                 aria-selected={activeTab === tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "min-h-[44px] rounded-full px-3 text-xs font-semibold transition cursor-pointer",
+                  "min-h-[36px] shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition sm:min-h-[40px] sm:px-4 sm:py-2 sm:text-sm cursor-pointer",
                   activeTab === tab.id
                     ? "bg-[var(--glass-pill-active)] text-ink shadow-[var(--shadow-1)]"
                     : "text-muted hover:text-ink",
@@ -366,7 +398,7 @@ export function ProgressRedesignClient({ data, heatmap }: ProgressRedesignClient
       {activeTab === "overview" ? (
         <>
           {/* MIDDLE ROW: Trajectory (60% = 7/12) + Mountain Ascent (40% = 5/12) */}
-          <section className="grid gap-5 laptop:grid-cols-12">
+          <section className={cn("grid gap-5 transition-opacity laptop:grid-cols-12", isPending && "opacity-70")}>
             {/* CARD 1: Consistency & Habit Trajectory */}
             <article className="flex flex-col gap-4 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] px-5 pb-5 pt-3 shadow-[var(--shadow-1)] backdrop-blur-xl laptop:col-span-7 tablet:px-6">
               <div className="mx-auto h-1.5 w-11 rounded-full bg-divider/90" aria-hidden="true" />

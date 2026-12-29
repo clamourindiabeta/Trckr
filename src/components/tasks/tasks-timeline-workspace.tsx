@@ -511,18 +511,18 @@ export function TasksTimelineWorkspace({
           "laptop:max-h-[78svh] laptop:overflow-y-auto",
         )}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="font-heading text-xl font-medium text-ink">
+        <div className="flex flex-col">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="whitespace-nowrap font-heading text-xl font-medium text-ink">
               Unscheduled
             </h2>
-            <p className="text-xs text-muted">
-              Drag any task onto the timeline, or drop back here to unschedule.
-            </p>
+            <span className="shrink-0 tabular-nums rounded-full bg-divider/50 px-2.5 py-0.5 text-xs font-semibold text-muted">
+              {unscheduledDayTodos.length}
+            </span>
           </div>
-          <span className="tabular-nums rounded-full bg-divider/50 px-2.5 py-0.5 text-xs font-semibold text-muted">
-            {unscheduledDayTodos.length}
-          </span>
+          <p className="mt-1 text-xs text-muted">
+            Drag any task onto the timeline, or drop back here to unschedule.
+          </p>
         </div>
 
         {/* Inline Quick Add inside the Inbox panel */}
@@ -549,7 +549,7 @@ export function TasksTimelineWorkspace({
         {/* Unscheduled cards for selected date */}
         {unscheduledDayTodos.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-divider bg-bg/45 px-4 py-5 text-center text-xs text-muted">
-            Nothing waiting in your inbox for this day.
+            Nothing unscheduled for {formatDateByPattern(selectedDate, dateFormat)}.
           </p>
         ) : (
           <div className="flex flex-col gap-2.5">
@@ -702,18 +702,18 @@ export function TasksTimelineWorkspace({
         aria-label="24-hour day timeline"
         className="flex flex-col overflow-hidden rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] shadow-[var(--shadow-1)] backdrop-blur-xl laptop:col-span-2"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-divider/70 px-5 py-3">
-          <div className="flex items-center gap-2">
-            <h2 className="font-heading text-lg font-medium text-ink">
+        <div className="flex flex-col border-b border-divider/70 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="whitespace-nowrap font-heading text-lg font-medium text-ink">
               Day timeline
             </h2>
-            <span className="tabular-nums rounded-full bg-divider/45 px-2 py-0.5 text-[11px] font-medium text-muted">
+            <span className="shrink-0 whitespace-nowrap tabular-nums rounded-full bg-divider/45 px-3 py-1 text-xs font-medium text-muted">
               {scheduledDayTodos.length} scheduled
             </span>
           </div>
-          <span className="text-[11px] text-muted">
+          <p className="mt-1 text-xs text-muted sm:mt-0 sm:text-[11px]">
             Click any slot to add · Drag edge to resize
-          </span>
+          </p>
         </div>
 
         <div

@@ -44,15 +44,25 @@ export function Dialog({
   return (
     <div
       className={cn(
-        "fixed inset-0 z-50 flex bg-[var(--overlay)]",
+        "pointer-events-auto fixed inset-0 z-50 flex bg-[var(--overlay)]",
         variant === "sheet"
           ? "items-end justify-center tablet:items-center"
           : "items-center justify-center p-4",
       )}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+      }}
+      onPointerUp={(event) => {
+        event.stopPropagation();
+      }}
       onMouseDown={(event) => {
+        event.stopPropagation();
         if (event.target === event.currentTarget) {
           onClose();
         }
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
       }}
     >
       <div
@@ -62,6 +72,10 @@ export function Dialog({
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
+        onPointerDown={(event) => event.stopPropagation()}
+        onPointerUp={(event) => event.stopPropagation()}
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
         className={cn(
           "border border-divider bg-surface text-ink shadow-[var(--shadow-3)] transition-transform duration-[var(--duration-standard)] ease-[var(--ease-enter)]",
           variant === "sheet"
@@ -83,7 +97,10 @@ export function Dialog({
           </div>
           <IconButton
             aria-label="Close"
-            onClick={onClose}
+            onClick={(event) => {
+              event.stopPropagation();
+              onClose();
+            }}
             icon={
               <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className="h-5 w-5">
                 <path

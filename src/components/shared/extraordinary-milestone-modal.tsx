@@ -255,40 +255,37 @@ export function ExtraordinaryMilestoneModal({
               </div>
             ) : null}
 
-            {/* 1. Full-width Greenhouse Hero Banner */}
-            <div className="relative h-56 w-full overflow-hidden rounded-t-[28px] sm:h-64">
-              <motion.img
-                src="/images/birthday/hero-greenhouse.jpg"
-                alt="Sunlit botanical greenhouse prepared for a birthday celebration"
-                className="h-full w-full object-cover"
-                initial={prefersReduced ? false : { scale: 1.03 }}
-                animate={prefersReduced ? undefined : { scale: [1.03, 1.09, 1.03] }}
-                transition={{ duration: 20, repeat: Infinity, ease: "easeInOut" }}
-              />
-
-              {/* Warm golden scrim for crisp serif legibility */}
+            {/* 1. Responsive Premium Aura Birthday Hero Banner */}
+            <div className="relative w-full overflow-hidden rounded-3xl border border-white/60 bg-gradient-to-br from-[#FBF4E9] via-[#F7F1FC] to-[#FBEFF4] p-4 shadow-sm sm:p-6 lg:p-7">
+              {/* Subtle translucent celebratory glow & sparkle accents (behind content) */}
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-[#1A211C]/78 via-[#1A211C]/28 to-[#1A211C]/18"
+                className="pointer-events-none absolute -left-10 -top-10 z-0 h-36 w-36 rounded-full bg-[#F3DFA4]/35 blur-2xl"
               />
-
-              {/* Subtle floating golden shimmer motes */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-10 right-6 z-0 h-36 w-36 rounded-full bg-[#D9C8F7]/35 blur-2xl"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute right-1/3 top-2 z-0 h-20 w-20 rounded-full bg-[#F7C6D9]/30 blur-xl"
+              />
               {!prefersReduced ? (
-                <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
                   {SHIMMER_MOTES.map((m, i) => (
                     <motion.span
                       key={i}
-                      className="absolute rounded-full bg-[#F5DE9D]"
+                      className="absolute rounded-full bg-[#C9A96E]"
                       style={{
                         left: m.left,
                         top: m.top,
                         width: m.size,
                         height: m.size,
-                        boxShadow: "0 0 10px rgba(245, 222, 157, 0.9)",
+                        opacity: 0.45,
                       }}
                       animate={{
-                        y: [-6, -26, -6],
-                        opacity: [0.25, 0.85, 0.25],
+                        y: [-4, -14, -4],
+                        opacity: [0.22, 0.6, 0.22],
                       }}
                       transition={{
                         duration: m.duration,
@@ -301,44 +298,67 @@ export function ExtraordinaryMilestoneModal({
                 </div>
               ) : null}
 
-              {/* Close button */}
+              {/* Dismiss button pinned cleanly top-right */}
               <button
                 type="button"
                 aria-label="Close birthday modal"
                 onClick={handleDismiss}
-                className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-white/30 bg-black/25 text-white backdrop-blur-md transition hover:bg-black/40 cursor-pointer"
+                className="absolute right-3 top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-white/70 bg-white/75 text-ink/70 shadow-xs backdrop-blur-md transition hover:bg-white hover:text-ink cursor-pointer"
               >
                 <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-4 w-4">
                   <path d="M5 5l10 10M15 5L5 15" />
                 </svg>
               </button>
 
-              {/* Hero title & Watch Birthday Animation CTA */}
-              <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-3 p-5 sm:flex-row sm:items-end sm:justify-between sm:p-7">
-                <div className="min-w-0">
-                  <span className="inline-flex items-center rounded-full border border-[#E6C98B]/50 bg-[#1A211C]/35 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#F3DFA4] backdrop-blur-md">
-                    {resolved.badge}
-                  </span>
-                  <h2
-                    id={titleId}
-                    className="mt-2 font-heading text-3xl font-medium leading-tight tracking-tight text-[#F8E7B9] drop-shadow-sm sm:text-4xl"
-                  >
-                    {resolved.headline}
-                  </h2>
-                  <p id={descId} className="sr-only">
-                    {resolved.subtext}
-                  </p>
+              {/* Responsive flex content (stacked & centered on mobile; balanced row on sm+) */}
+              <div className="relative z-10 flex flex-col items-center gap-3 pt-4 text-center sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:pr-10 sm:pt-0 sm:text-left">
+                <div className="flex min-w-0 flex-col items-center gap-3 sm:flex-row sm:items-center sm:gap-4">
+                  {/* Refined celebratory circular glass icon badge */}
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#B48A45] shadow-sm backdrop-blur-md sm:h-14 sm:w-14">
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="h-6 w-6"
+                    >
+                      <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z" />
+                      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" />
+                      <path d="M5 17l.6 1.4L7 19l-1.4.6L5 21l-.6-1.4L3 19l1.4-.6L5 17Z" />
+                    </svg>
+                  </div>
+
+                  <div className="min-w-0 break-words">
+                    <span className="inline-flex items-center rounded-full border border-[#E6C98B]/60 bg-white/70 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#8E6B2E] backdrop-blur-sm">
+                      {resolved.badge}
+                    </span>
+                    <h2
+                      id={titleId}
+                      className="mt-1.5 break-words font-heading text-lg font-medium leading-tight tracking-tight text-ink sm:text-2xl"
+                    >
+                      {resolved.headline}
+                    </h2>
+                    <p
+                      id={descId}
+                      className="mt-1 break-words text-xs leading-relaxed text-muted sm:text-sm"
+                    >
+                      {resolved.subtext}
+                    </p>
+                  </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setShowAnimation(true)}
-                  className="inline-flex min-h-[38px] w-fit shrink-0 items-center gap-2 rounded-full border border-white/35 bg-white/20 px-4 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-white/30 cursor-pointer"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-white/80 bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:opacity-92 active:scale-[0.98] cursor-pointer"
                 >
-                  <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" className="h-3 w-3">
+                  <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" className="h-3 w-3 shrink-0">
                     <path d="M4.5 2.8v10.4L13 8 4.5 2.8Z" />
                   </svg>
-                  Watch Birthday Animation
+                  <span>Watch Animation</span>
                 </button>
               </div>
             </div>

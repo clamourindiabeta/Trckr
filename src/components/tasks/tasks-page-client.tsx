@@ -169,6 +169,7 @@ export function TasksPageClient({
     }
     setTodos((prev) => [...prev, result.todo]);
     show({ message: `Added "${result.todo.title}".`, tone: "success" });
+    router.refresh();
     return true;
   };
 
@@ -270,12 +271,12 @@ export function TasksPageClient({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex w-full flex-nowrap items-center justify-between gap-2 tablet:w-auto tablet:justify-end">
           {/* Timeline | List segmented pill toggle */}
           <div
             role="group"
             aria-label="Tasks view mode"
-            className="inline-flex rounded-full bg-divider/45 p-1"
+            className="inline-flex shrink-0 flex-nowrap rounded-full bg-divider/45 p-1"
           >
             {(
               [
@@ -289,7 +290,7 @@ export function TasksPageClient({
                 aria-pressed={viewMode === opt.id}
                 onClick={() => setViewMode(opt.id)}
                 className={cn(
-                  "min-h-[44px] rounded-full px-4 text-xs font-semibold transition cursor-pointer",
+                  "min-h-[40px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold transition sm:min-h-[44px] sm:px-4 cursor-pointer",
                   viewMode === opt.id
                     ? "bg-[var(--glass-pill-active)] text-ink shadow-[var(--shadow-1)]"
                     : "text-muted hover:text-ink",
@@ -302,7 +303,7 @@ export function TasksPageClient({
 
           <Link
             href={`/tasks/new?date=${selectedDate}`}
-            className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-btn-primary-bg px-5 text-sm font-semibold text-btn-primary-fg shadow-[var(--shadow-1)] transition hover:bg-btn-primary-hover"
+            className="inline-flex min-h-[40px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-btn-primary-bg px-4 text-xs font-semibold text-btn-primary-fg shadow-[var(--shadow-1)] transition hover:bg-btn-primary-hover sm:min-h-[44px] sm:px-5 sm:text-sm"
           >
             Add task
           </Link>
