@@ -382,7 +382,7 @@ export function DashboardClient({
       <section
         ref={heroRef}
         aria-label="Daily scene and greeting"
-        className="relative -mt-[62px] flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-[80px] tablet:min-h-[320px] tablet:pb-10 tablet:pt-[86px] laptop:min-h-[340px] laptop:pb-10 laptop:pt-[90px]"
+        className="relative -mt-[62px] flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-[80px] tablet:min-h-[320px] tablet:pb-12 tablet:pt-[86px] laptop:min-h-[340px] laptop:pb-12 laptop:pt-[90px]"
       >
 
         {/* Row 2: matches Daily Brief / Bento Grid container edge-for-edge */}
@@ -540,8 +540,8 @@ export function DashboardClient({
         </div>
       </section>
 
-      {/* 3-ROW LIGHT BENTO GRID */}
-      <div className="relative z-10 -mt-8 mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-3 pb-10 tablet:mt-5 tablet:px-5 laptop:px-6">
+      {/* 3-ROW LIGHT BENTO GRID — Daily Brief straddles hero banner seam */}
+      <div className="relative z-10 -mt-8 mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-3 pb-10 md:-mt-7 lg:-mt-8 tablet:px-5 laptop:px-6">
         {actionError ? (
           <div
             role="alert"
