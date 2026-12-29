@@ -17,6 +17,7 @@ interface ChatMessage {
   content: string;
   sources?: RagSource[];
   grounded?: boolean;
+  streaming?: boolean;
 }
 
 const STARTER_PROMPTS: ReadonlyArray<{ label: string; prompt: string }> = [
@@ -25,6 +26,11 @@ const STARTER_PROMPTS: ReadonlyArray<{ label: string; prompt: string }> = [
   { label: "📊 Analyze my spending", prompt: "Analyze my spending and top categories recently" },
   { label: "🔍 Search my resources", prompt: "What folders and files are saved in my Resources?" },
 ];
+
+/** Remove inline [SRC-1] citation tags from displayed text; pills render cleanly underneath. */
+function stripInlineSourceTags(text: string): string {
+  return text.replace(/\s*\[SRC-\d+(?:\s*,\s*SRC-\d+)*\]/g, "");
+}
 
 /** Safe inline markdown renderer (bold **text** and inline `code`, zero HTML injection). */
 function renderInlineMarkdown(line: string, keyPrefix: string): ReactNode[] {
@@ -53,7 +59,8 @@ function renderInlineMarkdown(line: string, keyPrefix: string): ReactNode[] {
 }
 
 function SafeMarkdown({ text }: { text: string }) {
-  const lines = text.split("\n");
+  const cleaned = stripInlineSourceTags(text);
+  const lines = cleaned.split("\n");
   const blocks: ReactNode[] = [];
   let listItems: string[] = [];
 
@@ -98,8 +105,10 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [statusLabel, setStatusLabel] = useState<string>("Thinking...");
 
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
   const msgSeqRef = useRef(0);
   const nextMsgId = (prefix: "u" | "a") => {
     msgSeqRef.current += 1;
@@ -119,25 +128,35 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       abortRef.current.abort();
       abortRef.current = null;
     }
+    inFlightRef.current = false;
     setLoading(false);
+    setMessages((prev) =>
+      prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+    );
   };
 
   const handleNewChat = () => {
     handleStop();
     setMessages([]);
     setInput("");
+    setStatusLabel("Thinking...");
     textareaRef.current?.focus();
   };
 
   const sendMessage = async (rawText: string) => {
     const trimmed = rawText.trim();
-    if (!trimmed || loading) return;
+    if (!trimmed || inFlightRef.current || loading) return;
+
+    inFlightRef.current = true;
+    setLoading(true);
+    setStatusLabel("Thinking...");
 
     const userMsg: ChatMessage = {
       id: nextMsgId("u"),
       role: "user",
       content: trimmed,
     };
+    const assistantId = nextMsgId("a");
 
     const nextHistory = messages.slice(-6).map((m) => ({
       role: m.role,
@@ -146,10 +165,12 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
-    setLoading(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
+
+    let assistantInserted = false;
+    const chunks: string[] = [];
 
     try {
       const res = await fetch("/api/ai/chat", {
@@ -162,30 +183,96 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         }),
       });
 
-      const json = (await res.json()) as {
-        answer?: string;
-        sources?: RagSource[];
-        grounded?: boolean;
-        error?: string;
-      };
-
       if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
         show({
-          message: json.error || "Could not get a response right now.",
+          message: errJson.error || "TRCKR AI is briefly busy. Please try again.",
           tone: "error",
         });
         return;
       }
 
-      const assistantMsg: ChatMessage = {
-        id: nextMsgId("a"),
-        role: "assistant",
-        content: json.answer || "I don't have that in your TRCKR data yet.",
-        sources: Array.isArray(json.sources) ? json.sources : [],
-        grounded: Boolean(json.grounded),
-      };
+      if (!res.body) {
+        show({
+          message: "TRCKR AI returned an empty response.",
+          tone: "error",
+        });
+        return;
+      }
 
-      setMessages((prev) => [...prev, assistantMsg]);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          let evt: {
+            type?: string;
+            phase?: string;
+            text?: string;
+            sources?: RagSource[];
+            grounded?: boolean;
+            error?: string;
+          };
+          try {
+            evt = JSON.parse(line);
+          } catch {
+            continue;
+          }
+
+          if (evt.type === "status") {
+            setStatusLabel(
+              evt.phase === "rag" ? "Checking your TRCKR data..." : "Thinking...",
+            );
+          } else if (evt.type === "delta" && typeof evt.text === "string") {
+            chunks.push(evt.text);
+            const snapshot = chunks.join("");
+            if (!assistantInserted) {
+              assistantInserted = true;
+              setMessages((prev) => [
+                ...prev,
+                { id: assistantId, role: "assistant", content: snapshot, streaming: true },
+              ]);
+            } else {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId ? { ...m, content: snapshot, streaming: true } : m,
+                ),
+              );
+            }
+          } else if (evt.type === "done") {
+            const finalSources = Array.isArray(evt.sources) ? evt.sources : [];
+            const finalText = stripInlineSourceTags(chunks.join("")).trim();
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: finalText || m.content,
+                      sources: finalSources,
+                      grounded: Boolean(evt.grounded),
+                      streaming: false,
+                    }
+                  : m,
+              ),
+            );
+          } else if (evt.type === "error") {
+            show({
+              message:
+                evt.error || "TRCKR AI is briefly busy. Please try again in a moment.",
+              tone: "error",
+            });
+          }
+        }
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         show({ message: "Generation stopped.", tone: "neutral" });
@@ -197,7 +284,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       });
     } finally {
       abortRef.current = null;
+      inFlightRef.current = false;
       setLoading(false);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === assistantId ? { ...m, streaming: false } : m)),
+      );
     }
   };
 
@@ -205,6 +296,10 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     event.preventDefault();
     void sendMessage(input);
   };
+
+  const lastMessage = messages[messages.length - 1];
+  const showWaitingPill =
+    loading && !(lastMessage?.role === "assistant" && lastMessage.streaming);
 
   return (
     <div className="mx-auto flex min-h-[calc(100svh-120px)] w-full max-w-[900px] flex-col gap-5 px-4 py-4 tablet:px-6">
@@ -272,7 +367,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                   type="button"
                   disabled={loading}
                   onClick={() => void sendMessage(item.prompt)}
-                  className="flex min-h-[52px] items-center justify-between gap-3 rounded-2xl border border-[var(--divider)]/75 bg-[var(--paper)]/75 px-4 py-3 text-left text-xs font-medium text-ink transition hover:-translate-y-0.5 hover:border-[var(--accent-primary)]/50 hover:bg-white hover:shadow-sm cursor-pointer"
+                  className="flex min-h-[52px] items-center justify-between gap-3 rounded-2xl border border-[var(--divider)]/75 bg-[var(--paper)]/75 px-4 py-3 text-left text-xs font-medium text-ink transition hover:-translate-y-0.5 hover:border-[var(--accent-primary)]/50 hover:bg-white hover:shadow-sm disabled:opacity-55 cursor-pointer"
                 >
                   <span>{item.label}</span>
                   <span aria-hidden="true" className="text-[var(--accent-primary)]">
@@ -310,6 +405,12 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                       />
                       <div className="flex min-w-0 flex-1 flex-col gap-2.5 rounded-[22px] rounded-tl-md border border-[var(--divider)]/70 bg-white px-4 py-3.5 shadow-[0_2px_12px_rgba(23,32,28,0.03)]">
                         <SafeMarkdown text={msg.content} />
+                        {msg.streaming ? (
+                          <span
+                            aria-hidden="true"
+                            className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--accent-primary)]"
+                          />
+                        ) : null}
 
                         {msg.sources && msg.sources.length > 0 ? (
                           <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--divider)]/55 pt-2.5">
@@ -337,7 +438,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
               );
             })}
 
-            {loading ? (
+            {showWaitingPill ? (
               <div className="flex items-start gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -349,7 +450,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                 />
                 <div className="flex items-center gap-2 rounded-[22px] rounded-tl-md border border-[var(--divider)]/70 bg-white px-4 py-3 text-xs text-muted shadow-xs">
                   <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[var(--accent-primary)]/30 border-t-[var(--accent-primary)]" />
-                  Checking your TRCKR data...
+                  {statusLabel}
                 </div>
               </div>
             ) : null}
@@ -369,6 +470,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
             ref={textareaRef}
             rows={1}
             value={input}
+            disabled={loading}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -379,7 +481,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
             placeholder="Ask anything or query your tasks, habits, spending, or resources..."
             aria-label="Message TRCKR AI"
             maxLength={1500}
-            className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent py-2.5 text-sm text-ink placeholder:text-muted/75 outline-none"
+            className="max-h-32 min-h-[40px] flex-1 resize-none bg-transparent py-2.5 text-sm text-ink placeholder:text-muted/75 outline-none disabled:opacity-60"
           />
 
           {loading ? (
@@ -394,7 +496,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
           ) : (
             <button
               type="submit"
-              disabled={!input.trim()}
+              disabled={!input.trim() || loading}
               aria-label="Send message"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white shadow-xs transition hover:opacity-92 disabled:opacity-40 cursor-pointer"
             >

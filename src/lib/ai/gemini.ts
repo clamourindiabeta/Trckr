@@ -10,7 +10,7 @@ export const BUSY_GEMINI_MESSAGE =
   "TRCKR AI is briefly busy. Please try again in a moment.";
 
 const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504, 513]);
-const RETRY_DELAYS_MS = [700, 1600] as const;
+const RETRY_DELAYS_MS = [400, 900] as const;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -272,7 +272,7 @@ async function callGeminiParts(
   throw buildFriendlyGeminiError(lastStatus, lastDetail);
 }
 
-/** Generates concise plain text using the configured Gemini model. */
+/** Generates concise plain text using the configured TRCKR AI model. */
 export async function generateText(
   prompt: string,
   opts: GeminiRequestOptions = {},
@@ -281,6 +281,169 @@ export async function generateText(
     ...opts,
     jsonMode: false,
   });
+}
+
+/**
+ * Streams plain text tokens via SSE (`streamGenerateContent?alt=sse`) so chat replies
+ * display their first token in under ~1 second. Retries/falls back cleanly before emitting.
+ */
+export async function streamText(
+  prompt: string,
+  opts: GeminiRequestOptions & { signal?: AbortSignal } = {},
+): Promise<{ stream: ReadableStream<string>; model: string }> {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiApiError(MISSING_GEMINI_KEY_MESSAGE, 503);
+  }
+
+  const models = resolveGeminiModels(opts.models);
+  let lastStatus = 502;
+  let lastDetail = "";
+
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i]!;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+    const maxAttempts = RETRY_DELAYS_MS.length + 1;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      let res: Response;
+      try {
+        res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: opts.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: opts.temperature ?? 0.35,
+              ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
+            },
+          }),
+        });
+      } catch (networkErr) {
+        if (opts.signal?.aborted) {
+          throw networkErr;
+        }
+        console.error(
+          "TRCKR AI upstream stream error:",
+          model,
+          "network",
+          networkErr instanceof Error ? networkErr.message : String(networkErr),
+        );
+        lastStatus = 503;
+        if (attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+        if (i < models.length - 1) break;
+        throw new GeminiApiError(BUSY_GEMINI_MESSAGE, 503);
+      }
+
+      if (!res.ok) {
+        const rawBody = await res.text();
+        const detail = parseProviderErrorMessage(rawBody);
+        lastStatus = res.status;
+        lastDetail = detail;
+
+        console.error(
+          "TRCKR AI upstream error:",
+          model,
+          res.status,
+          res.statusText,
+          `attempt ${attempt + 1}/${maxAttempts}`,
+          rawBody.slice(0, 1000),
+        );
+
+        if (TRANSIENT_STATUSES.has(res.status) && attempt < 1) {
+          await sleep(RETRY_DELAYS_MS[0]!);
+          continue;
+        }
+
+        const isModelUnavailable =
+          res.status === 404 ||
+          (res.status === 400 && /not found|not supported|unknown model/i.test(detail));
+
+        if (
+          (isModelUnavailable || TRANSIENT_STATUSES.has(res.status)) &&
+          i < models.length - 1
+        ) {
+          console.warn(
+            `TRCKR AI stream: falling back from "${model}" (${res.status}) to "${models[i + 1]}".`,
+          );
+          break;
+        }
+
+        if (res.status === 400 && /api[_ ]?key/i.test(detail)) {
+          throw new GeminiApiError(INVALID_GEMINI_KEY_MESSAGE, 401);
+        }
+
+        throw buildFriendlyGeminiError(res.status, detail);
+      }
+
+      if (!res.body) {
+        throw new GeminiApiError("TRCKR AI returned an empty stream.", 502);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+
+      const stream = new ReadableStream<string>({
+        async pull(controller) {
+          let buffer = "";
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                controller.close();
+                return;
+              }
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split("\n");
+              buffer = lines.pop() ?? "";
+
+              let emitted = false;
+              for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line.startsWith("data:")) continue;
+                const payload = line.slice(5).trim();
+                if (!payload || payload === "[DONE]") continue;
+                try {
+                  const parsed = JSON.parse(payload) as {
+                    candidates?: Array<{
+                      content?: { parts?: Array<{ text?: string }> };
+                    }>;
+                  };
+                  const delta = (parsed.candidates?.[0]?.content?.parts ?? [])
+                    .map((p) => p.text ?? "")
+                    .join("");
+                  if (delta) {
+                    controller.enqueue(delta);
+                    emitted = true;
+                  }
+                } catch {
+                  // Skip incomplete/non-JSON SSE heartbeat frames safely.
+                }
+              }
+              if (emitted) return;
+            }
+          } catch (err) {
+            if (opts.signal?.aborted) {
+              controller.close();
+              return;
+            }
+            controller.error(err);
+          }
+        },
+        cancel() {
+          void reader.cancel().catch(() => {});
+        },
+      });
+
+      return { stream, model };
+    }
+  }
+
+  throw buildFriendlyGeminiError(lastStatus, lastDetail);
 }
 
 /** Generates strict structured JSON output and parses it safely. */

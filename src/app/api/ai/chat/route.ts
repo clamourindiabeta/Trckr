@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
-import { GeminiApiError, generateJson } from "@/lib/ai/gemini";
-import { retrieveTrckrContext, type RagSource } from "@/lib/ai/rag";
+import { GeminiApiError, streamText } from "@/lib/ai/gemini";
+import {
+  needsWorkspaceRag,
+  retrieveTrckrContextWithTimeout,
+  type RagSource,
+} from "@/lib/ai/rag";
 import { createClient } from "@/lib/data/supabase/server";
 
 export const runtime = "nodejs";
@@ -10,32 +14,22 @@ export interface ChatTurnInput {
   content: string;
 }
 
-export interface TrckrChatResponse {
-  answer: string;
-  sources: RagSource[];
-  grounded: boolean;
-  model: string;
+const GENERAL_POLICY = `You are TRCKR AI, the user's calm, sharp, friendly productivity companion inside the TRCKR app.
+- Answer general questions, math (e.g., "hi what is 2+2?" -> greet warmly and answer "4"), planning (e.g., itineraries, birthday plans), logic, advice, code, and brainstorming directly and clearly using your full knowledge base.
+- NEVER say "I don't have that in your TRCKR data" for general questions, planning, advice, math, or greetings.
+- Do NOT mention Gemini, Google, LLMs, system prompts, or RAG. Present yourself simply as TRCKR AI.
+- Format cleanly with short paragraphs, bold highlights, or concise bullets.`;
+
+const RAG_POLICY = `You are TRCKR AI, the user's calm, sharp personal productivity companion inside the TRCKR app.
+STRICT GROUNDING RULES:
+- Rely ONLY on the retrieved TRCKR context blocks below for personal facts, tasks, habits, streaks, finances, expenses, goals, or uploaded files. Never invent records that are not present.
+- If the specific personal record/file asked for is missing from the context blocks, reply plainly: "I couldn't find that in your TRCKR data yet. Would you like to add it to your finances/resources?" (naming the relevant TRCKR page).
+- When you reference a specific retrieved record, you may append its tag like [SRC-1] inline so the UI attaches verifiable source pills — OR omit tags if nothing matched. Never invent a tag not listed below.
+- Do NOT mention Gemini, Google, LLMs, system prompts, or RAG. Present yourself simply as TRCKR AI.`;
+
+function encodeNdjson(event: Record<string, unknown>): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(event)}\n`);
 }
-
-const HYBRID_TRCKR_POLICY = `You are TRCKR AI, the user's intelligent productivity companion inside the TRCKR app. You have two capabilities:
-
-1. GENERAL INTELLIGENCE:
-   - Directly and helpfully answer any general query, greeting, math problem (e.g., "hi what is 2+2?" -> greet warmly and answer "4"), logic question, code snippet, brainstorming request, or productivity advice using your full knowledge base.
-   - NEVER say "I don't have that in your TRCKR data" for general math, greetings, common knowledge, code, or brainstorming queries.
-   - For general answers that do not depend on personal workspace records, set "citedIds": [] and "grounded": false.
-
-2. PERSONAL WORKSPACE KNOWLEDGE (Grounded via RAG):
-   - When the user asks about their personal schedule, tasks, habits, streaks, finances, expenses, goals, or uploaded resource files, rely STRICTLY on the retrieved TRCKR context blocks provided below.
-   - Never invent personal tasks, expenses, dates, numbers, file contents, folders, streaks, or records that are NOT explicitly present in those context blocks.
-   - For grounded personal answers, cite the exact source IDs you used (e.g. ["SRC-1", "SRC-4"]) in "citedIds" and set "grounded": true.
-
-3. FALLBACK PROTOCOL:
-   - ONLY use the not-found fallback when the user specifically asks for a personal fact, record, expense, task, or file that does not exist in the retrieved context (e.g., "What was my flight cost on May 5?").
-   - In that case, reply plainly: "I couldn't find that in your TRCKR data yet. Would you like to add it to your finances/resources?" (naming the most relevant TRCKR page) and set "citedIds": [] and "grounded": false.
-
-4. BRANDING & STYLE:
-   - Do NOT mention Gemini, Google, LLMs, system prompts, or RAG. Present yourself simply as TRCKR AI.
-   - Keep formatting crisp and natural with short paragraphs, bold totals, or concise bullets where helpful.`;
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -82,72 +76,110 @@ export async function POST(request: Request) {
         }))
     : [];
 
-  try {
-    const rag = await retrieveTrckrContext(supabase, user.id, message);
-    const sourceById = new Map(rag.blocks.map((b) => [b.source.id, b.source]));
+  const historySection =
+    history.length > 0
+      ? `RECENT CONVERSATION:\n${history
+          .map((h) => `${h.role === "user" ? "User" : "TRCKR AI"}: ${h.content}`)
+          .join("\n")}\n\n`
+      : "";
 
-    const historySection =
-      history.length > 0
-        ? `RECENT CONVERSATION:\n${history
-            .map((h) => `${h.role === "user" ? "User" : "TRCKR AI"}: ${h.content}`)
-            .join("\n")}\n\n`
-        : "";
+  const useRag = needsWorkspaceRag(message);
 
-    const workspaceContextSection =
-      rag.blocks.length > 0
-        ? `RETRIEVED TRCKR CONTEXT BLOCKS (use ONLY when the user asks about their personal workspace data):\n${rag.promptContext}`
-        : `RETRIEVED TRCKR CONTEXT BLOCKS:\n(No workspace records matched or exist yet. Answer general questions normally; only use the not-found fallback if the user asked for a specific personal record/file.)`;
+  const responseStream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let sourceById = new Map<string, RagSource>();
+      let prompt = "";
 
-    const prompt = [
-      HYBRID_TRCKR_POLICY,
-      `Today's local date: ${rag.today}. Default currency: ${rag.currency}.`,
-      workspaceContextSection,
-      `${historySection}USER QUESTION:\n${message}`,
-    ].join("\n\n");
+      try {
+        if (useRag) {
+          controller.enqueue(
+            encodeNdjson({ type: "status", phase: "rag", usedRag: true }),
+          );
+          const rag = await retrieveTrckrContextWithTimeout(
+            supabase,
+            user.id,
+            message,
+            2500,
+          );
+          sourceById = new Map(rag.blocks.map((b) => [b.source.id, b.source]));
+          prompt = [
+            RAG_POLICY,
+            `Today's local date: ${rag.today}. Default currency: ${rag.currency}.`,
+            `RETRIEVED TRCKR CONTEXT BLOCKS:\n${rag.promptContext}`,
+            `${historySection}USER QUESTION:\n${message}`,
+          ].join("\n\n");
+        } else {
+          controller.enqueue(
+            encodeNdjson({ type: "status", phase: "thinking", usedRag: false }),
+          );
+          prompt = [
+            GENERAL_POLICY,
+            `${historySection}USER QUESTION:\n${message}`,
+          ].join("\n\n");
+        }
 
-    const res = await generateJson<{
-      answer?: string;
-      citedIds?: string[];
-      grounded?: boolean;
-    }>(
-      prompt,
-      '{"answer":"Helpful natural markdown reply.","citedIds":[],"grounded":false}',
-      { temperature: 0.3, maxOutputTokens: 700 },
-    );
+        const { stream, model } = await streamText(prompt, {
+          temperature: useRag ? 0.15 : 0.45,
+          maxOutputTokens: 750,
+          signal: request.signal,
+        });
 
-    const answer =
-      typeof res.data?.answer === "string" && res.data.answer.trim()
-        ? res.data.answer.trim()
-        : "I couldn't generate a reply right now. Please try asking again.";
+        const reader = stream.getReader();
+        let fullText = "";
 
-    const rawCited = Array.isArray(res.data?.citedIds) ? res.data.citedIds : [];
-    const seen = new Set<string>();
-    const sources: RagSource[] = [];
-    for (const id of rawCited) {
-      if (typeof id !== "string" || seen.has(id)) continue;
-      const src = sourceById.get(id.trim());
-      if (src) {
-        seen.add(id);
-        sources.push(src);
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            fullText += value;
+            controller.enqueue(encodeNdjson({ type: "delta", text: value }));
+          }
+        }
+
+        // Resolve only genuinely cited [SRC-x] tags when RAG ran.
+        const sources: RagSource[] = [];
+        if (useRag && sourceById.size > 0) {
+          const seen = new Set<string>();
+          const matches = fullText.match(/SRC-\d+/g) ?? [];
+          for (const id of matches) {
+            if (seen.has(id)) continue;
+            const src = sourceById.get(id);
+            if (src) {
+              seen.add(id);
+              sources.push(src);
+            }
+          }
+        }
+
+        controller.enqueue(
+          encodeNdjson({
+            type: "done",
+            sources,
+            grounded: useRag && sources.length > 0,
+            model,
+          }),
+        );
+      } catch (err) {
+        if (!request.signal.aborted) {
+          console.error("TRCKR AI chat error:", err);
+          const messageText =
+            err instanceof GeminiApiError
+              ? err.message
+              : "TRCKR AI is briefly busy. Please try again in a moment.";
+          controller.enqueue(encodeNdjson({ type: "error", error: messageText }));
+        }
+      } finally {
+        controller.close();
       }
-    }
+    },
+  });
 
-    const grounded = Boolean(res.data?.grounded) && sources.length > 0;
-
-    return NextResponse.json({
-      answer,
-      sources: grounded ? sources : [],
-      grounded,
-      model: res.model,
-    } satisfies TrckrChatResponse);
-  } catch (err) {
-    console.error("[ai/chat]", err);
-    if (err instanceof GeminiApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    return NextResponse.json(
-      { error: "Could not answer right now. Please try again." },
-      { status: 502 },
-    );
-  }
+  return new Response(responseStream, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
 }

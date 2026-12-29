@@ -57,6 +57,58 @@ export function tokenizeQuery(query: string): string[] {
   );
 }
 
+/**
+ * Lightweight intent check deciding whether a chat message needs live Supabase RAG.
+ * Skips DB lookups completely for greetings, math, brainstorming, general planning,
+ * coding, or advice so responses begin streaming immediately.
+ */
+export function needsWorkspaceRag(query: string): boolean {
+  const q = query.toLowerCase().trim();
+  if (!q) return false;
+
+  // General how-to / advice / brainstorming questions skip DB lookups for instant streaming
+  if (
+    /^(how (can|do|should|to)|tips (for|to)|ways to|advice (on|for)|help me brainstorm|plan my (birthday|day|trip|weekend|vacation)|give me ideas)\b/.test(
+      q,
+    ) &&
+    !/\b(today|this week|this month|last week|yesterday|due|overdue|folder|playbook|saved|uploaded)\b/.test(
+      q,
+    )
+  ) {
+    return false;
+  }
+
+  // Explicit personal-workspace possession cues
+  if (
+    /\b(my|mine)\s+(tasks?|todos?|to-dos?|habits?|streaks?|schedule|calendar|spending|spend|expenses?|income|money|budget|balance|finances?|savings?|jars?|goals?|milestones?|resources?|folders?|files?|documents?|docs?|notes?|workouts?|meals?|calories?|water|steps|health|content|posts?)\b/.test(
+      q,
+    )
+  ) {
+    return true;
+  }
+
+  // Personal lookup verbs/phrases referencing user's saved records
+  if (
+    /\b(what did i spend|how much did i spend|what's in my|what is in my|in my .* folder|pending tasks?|overdue tasks?|tasks? for today|today'?s tasks?|today'?s schedule|today'?s habits?|habit streaks?|saved files?|uploaded files?|my account|my data|my workspace|playbook|startup\s*&\s*venture)\b/.test(
+      q,
+    )
+  ) {
+    return true;
+  }
+
+  // General "review / summarize / analyze / search / check" + workspace nouns
+  if (
+    /\b(check|show|list|summarize|review|search|analyze|find|open|read)\b/.test(q) &&
+    /\b(tasks?|todos?|habits?|streaks?|schedule|spending|expenses?|income|budget|balance|finances?|goals?|resources?|folders?|files?|playbook)\b/.test(
+      q,
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function scoreTextRelevance(
   queryTokens: string[],
   haystack: string,
@@ -144,14 +196,14 @@ export async function retrieveTrckrContext(
       .is("deleted_at", null)
       .neq("status", "cancelled")
       .order("due_date", { ascending: true })
-      .limit(40),
+      .limit(20),
     supabase
       .from("habits")
-      .select("id,name,description,category,status,schedule_type,duration_minutes")
+      .select("id,name,category,schedule_type")
       .eq("user_id", userId)
       .is("deleted_at", null)
       .eq("status", "active")
-      .limit(30),
+      .limit(15),
     supabase
       .from("habit_logs")
       .select("habit_id,local_date")
@@ -159,7 +211,7 @@ export async function retrieveTrckrContext(
       .is("deleted_at", null)
       .gte("local_date", thirtyDaysAgo)
       .lte("local_date", today)
-      .limit(500),
+      .limit(250),
     supabase
       .from("money_transactions")
       .select("id,local_date,amount,currency,type,category,note")
@@ -168,28 +220,28 @@ export async function retrieveTrckrContext(
       .gte("local_date", thirtyDaysAgo)
       .lte("local_date", today)
       .order("local_date", { ascending: false })
-      .limit(60),
+      .limit(20),
     supabase
       .from("resource_folders")
       .select("id,name")
       .eq("user_id", userId)
       .is("deleted_at", null)
-      .limit(50),
+      .limit(20),
     supabase
       .from("resource_files")
-      .select("id,folder_id,name,extension,size_bytes,description,tags,status")
+      .select("id,folder_id,name,extension,size_bytes,description,tags")
       .eq("user_id", userId)
       .eq("status", "ready")
       .is("deleted_at", null)
       .order("updated_at", { ascending: false })
-      .limit(60),
+      .limit(20),
     supabase
       .from("goals")
-      .select("id,title,category,status,current_value,target_value,unit,target_date")
+      .select("id,title,category,current_value,target_value,unit,target_date")
       .eq("user_id", userId)
       .is("deleted_at", null)
       .eq("status", "active")
-      .limit(20),
+      .limit(12),
   ]);
 
   const rawBlocks: RagContextBlock[] = [];
@@ -346,7 +398,7 @@ export async function retrieveTrckrContext(
     // Table is optional until docs/ai-knowledge-chunks-migration.sql is executed.
   }
 
-  const selected = selectTopContextBlocks(rawBlocks, 32);
+  const selected = selectTopContextBlocks(rawBlocks, 18);
 
   const promptContext =
     selected.length > 0
@@ -359,4 +411,35 @@ export async function retrieveTrckrContext(
     blocks: selected,
     promptContext,
   };
+}
+
+/** Runs `retrieveTrckrContext` with a strict upper timeout so slow DB calls never freeze chat. */
+export async function retrieveTrckrContextWithTimeout(
+  supabase: SupabaseClient,
+  userId: string,
+  query: string,
+  timeoutMs = 2500,
+): Promise<RetrievedRagContext> {
+  const fallbackToday = getToday("UTC");
+  const fallback: RetrievedRagContext = {
+    today: fallbackToday,
+    currency: "INR",
+    blocks: [],
+    promptContext: "(Workspace lookup timed out — no records retrieved for this turn.)",
+  };
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      retrieveTrckrContext(supabase, userId, query),
+      new Promise<RetrievedRagContext>((resolve) => {
+        timer = setTimeout(() => {
+          console.warn(`[ai/rag] context lookup timed out after ${timeoutMs}ms`);
+          resolve(fallback);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
