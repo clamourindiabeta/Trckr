@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: ReadonlyArray<string>;
@@ -50,7 +51,7 @@ export function PwaInstallPrompt() {
   const [installing, setInstalling] = useState(false);
 
   useEffect(() => {
-    if (isRunningStandalone() || wasRecentlyDismissed()) return;
+    if (Capacitor.isNativePlatform() || isRunningStandalone() || wasRecentlyDismissed()) return;
 
     let showTimer: ReturnType<typeof setTimeout> | null = null;
     let enterRaf: number | null = null;
@@ -134,7 +135,7 @@ export function PwaInstallPrompt() {
     }
   };
 
-  if (!visible || !mode) return null;
+  if (Capacitor.isNativePlatform() || !visible || !mode) return null;
 
   return (
     <aside
