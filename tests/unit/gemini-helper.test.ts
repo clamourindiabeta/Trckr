@@ -26,10 +26,10 @@ describe("central Gemini helper", () => {
     expect(() => parseJsonFromModelText("not json at all")).toThrow(GeminiApiError);
   });
 
-  it("returns active default model chain with flash-lite fallback and no deprecated gemini-2.5-flash", () => {
+  it("returns active default model chain led by gemini-3.5-flash-lite with no deprecated gemini-2.5-flash", () => {
     const models = resolveGeminiModels();
     expect(models[0]).toBe(DEFAULT_GEMINI_MODELS[0]);
-    expect(models).toContain("gemini-3.8-flash");
+    expect(models).toContain("gemini-3.5-flash-lite");
     expect(models).toContain("gemini-3.8-flash-lite");
     expect(models).not.toContain("gemini-2.5-flash");
   });

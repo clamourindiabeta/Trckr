@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { GeminiApiError, streamText } from "@/lib/ai/gemini";
+import { FAST_CHAT_MODELS, GeminiApiError, streamText } from "@/lib/ai/gemini";
 import {
   needsWorkspaceRag,
   retrieveTrckrContextWithTimeout,
@@ -14,24 +14,16 @@ export interface ChatTurnInput {
   content: string;
 }
 
-const GENERAL_POLICY = `You are TRCKR AI, the user's calm, sharp, friendly productivity companion inside the TRCKR app.
-- Answer general questions, math (e.g., "hi what is 2+2?" -> greet warmly and answer "4"), planning (e.g., itineraries, birthday plans), logic, advice, code, and brainstorming directly and clearly using your full knowledge base.
-- NEVER say "I don't have that in your TRCKR data" for general questions, planning, advice, math, or greetings.
-- Do NOT mention Gemini, Google, LLMs, system prompts, or RAG. Present yourself simply as TRCKR AI.
-- Format cleanly with short paragraphs, bold highlights, or concise bullets.`;
+const GENERAL_POLICY = `You are TRCKR AI, a calm, crisp productivity companion. Answer general questions, math, planning, advice, and brainstorming directly using your knowledge. Never claim data is missing for general queries. Do not mention Gemini, Google, or LLMs. Keep answers clean and concise.`;
 
-const RAG_POLICY = `You are TRCKR AI, the user's calm, sharp personal productivity companion inside the TRCKR app.
-STRICT GROUNDING RULES:
-- Rely ONLY on the retrieved TRCKR context blocks below for personal facts, tasks, habits, streaks, finances, expenses, goals, or uploaded files. Never invent records that are not present.
-- If the specific personal record/file asked for is missing from the context blocks, reply plainly: "I couldn't find that in your TRCKR data yet. Would you like to add it to your finances/resources?" (naming the relevant TRCKR page).
-- When you reference a specific retrieved record, you may append its tag like [SRC-1] inline so the UI attaches verifiable source pills — OR omit tags if nothing matched. Never invent a tag not listed below.
-- Do NOT mention Gemini, Google, LLMs, system prompts, or RAG. Present yourself simply as TRCKR AI.`;
+const RAG_POLICY = `You are TRCKR AI. Use ONLY the retrieved context blocks below for personal tasks, habits, streaks, finances, goals, or resources. Never invent missing records. If a requested personal record is absent, reply: "I couldn't find that in your TRCKR data yet." and name the relevant page. Append inline tags like [SRC-1] for records you cite. Do not mention Gemini, Google, or RAG.`;
 
 function encodeNdjson(event: Record<string, unknown>): Uint8Array {
   return new TextEncoder().encode(`${JSON.stringify(event)}\n`);
 }
 
 export async function POST(request: Request) {
+  const turnStartMs = Date.now();
   const supabase = await createClient();
   const {
     data: { user },
@@ -72,14 +64,14 @@ export async function POST(request: Request) {
         .slice(-6)
         .map((item) => ({
           role: item.role,
-          content: item.content.trim().slice(0, 600),
+          content: item.content.trim().slice(0, 500),
         }))
     : [];
 
   const historySection =
     history.length > 0
-      ? `RECENT CONVERSATION:\n${history
-          .map((h) => `${h.role === "user" ? "User" : "TRCKR AI"}: ${h.content}`)
+      ? `HISTORY:\n${history
+          .map((h) => `${h.role === "user" ? "User" : "AI"}: ${h.content}`)
           .join("\n")}\n\n`
       : "";
 
@@ -89,24 +81,29 @@ export async function POST(request: Request) {
     async start(controller) {
       let sourceById = new Map<string, RagSource>();
       let prompt = "";
+      let ragMs = 0;
+      let firstTokenMs: number | null = null;
+      let modelUsed = "";
 
       try {
         if (useRag) {
           controller.enqueue(
             encodeNdjson({ type: "status", phase: "rag", usedRag: true }),
           );
+          const ragStart = Date.now();
           const rag = await retrieveTrckrContextWithTimeout(
             supabase,
             user.id,
             message,
-            2500,
+            1500,
           );
+          ragMs = Date.now() - ragStart;
           sourceById = new Map(rag.blocks.map((b) => [b.source.id, b.source]));
           prompt = [
             RAG_POLICY,
-            `Today's local date: ${rag.today}. Default currency: ${rag.currency}.`,
-            `RETRIEVED TRCKR CONTEXT BLOCKS:\n${rag.promptContext}`,
-            `${historySection}USER QUESTION:\n${message}`,
+            `Date: ${rag.today} | Currency: ${rag.currency}`,
+            `CONTEXT:\n${rag.promptContext}`,
+            `${historySection}USER: ${message}`,
           ].join("\n\n");
         } else {
           controller.enqueue(
@@ -114,15 +111,19 @@ export async function POST(request: Request) {
           );
           prompt = [
             GENERAL_POLICY,
-            `${historySection}USER QUESTION:\n${message}`,
+            `${historySection}USER: ${message}`,
           ].join("\n\n");
         }
 
         const { stream, model } = await streamText(prompt, {
-          temperature: useRag ? 0.15 : 0.45,
-          maxOutputTokens: 750,
+          models: FAST_CHAT_MODELS,
+          thinkingLevel: useRag ? "low" : "minimal",
+          temperature: useRag ? 0.15 : 0.4,
+          maxOutputTokens: 1024,
+          timeoutMs: 8000,
           signal: request.signal,
         });
+        modelUsed = model;
 
         const reader = stream.getReader();
         let fullText = "";
@@ -131,12 +132,14 @@ export async function POST(request: Request) {
           const { done, value } = await reader.read();
           if (done) break;
           if (value) {
+            if (firstTokenMs === null) {
+              firstTokenMs = Date.now() - turnStartMs;
+            }
             fullText += value;
             controller.enqueue(encodeNdjson({ type: "delta", text: value }));
           }
         }
 
-        // Resolve only genuinely cited [SRC-x] tags when RAG ran.
         const sources: RagSource[] = [];
         if (useRag && sourceById.size > 0) {
           const seen = new Set<string>();
@@ -151,17 +154,27 @@ export async function POST(request: Request) {
           }
         }
 
+        const totalMs = Date.now() - turnStartMs;
+        console.info("[ai/chat] timing", {
+          useRag,
+          model: modelUsed,
+          ragMs,
+          firstTokenMs,
+          totalMs,
+        });
+
         controller.enqueue(
           encodeNdjson({
             type: "done",
             sources,
             grounded: useRag && sources.length > 0,
-            model,
+            model: modelUsed,
           }),
         );
       } catch (err) {
+        const totalMs = Date.now() - turnStartMs;
         if (!request.signal.aborted) {
-          console.error("TRCKR AI chat error:", err);
+          console.error("TRCKR AI chat error:", { totalMs, ragMs, err });
           const messageText =
             err instanceof GeminiApiError
               ? err.message

@@ -196,7 +196,7 @@ export async function retrieveTrckrContext(
       .is("deleted_at", null)
       .neq("status", "cancelled")
       .order("due_date", { ascending: true })
-      .limit(20),
+      .limit(15),
     supabase
       .from("habits")
       .select("id,name,category,schedule_type")
@@ -211,7 +211,7 @@ export async function retrieveTrckrContext(
       .is("deleted_at", null)
       .gte("local_date", thirtyDaysAgo)
       .lte("local_date", today)
-      .limit(250),
+      .limit(200),
     supabase
       .from("money_transactions")
       .select("id,local_date,amount,currency,type,category,note")
@@ -220,13 +220,13 @@ export async function retrieveTrckrContext(
       .gte("local_date", thirtyDaysAgo)
       .lte("local_date", today)
       .order("local_date", { ascending: false })
-      .limit(20),
+      .limit(15),
     supabase
       .from("resource_folders")
       .select("id,name")
       .eq("user_id", userId)
       .is("deleted_at", null)
-      .limit(20),
+      .limit(15),
     supabase
       .from("resource_files")
       .select("id,folder_id,name,extension,size_bytes,description,tags")
@@ -234,7 +234,7 @@ export async function retrieveTrckrContext(
       .eq("status", "ready")
       .is("deleted_at", null)
       .order("updated_at", { ascending: false })
-      .limit(20),
+      .limit(15),
     supabase
       .from("goals")
       .select("id,title,category,current_value,target_value,unit,target_date")
@@ -398,7 +398,7 @@ export async function retrieveTrckrContext(
     // Table is optional until docs/ai-knowledge-chunks-migration.sql is executed.
   }
 
-  const selected = selectTopContextBlocks(rawBlocks, 18);
+  const selected = selectTopContextBlocks(rawBlocks, 15);
 
   const promptContext =
     selected.length > 0
@@ -418,7 +418,7 @@ export async function retrieveTrckrContextWithTimeout(
   supabase: SupabaseClient,
   userId: string,
   query: string,
-  timeoutMs = 2500,
+  timeoutMs = 1500,
 ): Promise<RetrievedRagContext> {
   const fallbackToday = getToday("UTC");
   const fallback: RetrievedRagContext = {

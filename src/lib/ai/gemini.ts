@@ -2,7 +2,13 @@
 // Never import this module from Client Components or prefix GEMINI_API_KEY with NEXT_PUBLIC_.
 
 export const DEFAULT_GEMINI_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash-lite",
   "gemini-3.8-flash",
+] as const;
+
+export const FAST_CHAT_MODELS = [
+  "gemini-3.5-flash-lite",
   "gemini-3.8-flash-lite",
 ] as const;
 
@@ -10,10 +16,46 @@ export const BUSY_GEMINI_MESSAGE =
   "TRCKR AI is briefly busy. Please try again in a moment.";
 
 const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504, 513]);
-const RETRY_DELAYS_MS = [400, 900] as const;
+const RETRY_DELAYS_MS = [300, 800] as const;
+const STREAM_RETRY_DELAY_MS = 300;
+const DEFAULT_STREAM_TIMEOUT_MS = 8000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function createLinkedAbortController(
+  externalSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): { controller: AbortController; cleanup: () => void; didTimeout: () => boolean } {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new Error(`Upstream timeout after ${timeoutMs}ms`));
+  }, timeoutMs);
+
+  return {
+    controller,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    },
+  };
 }
 
 export const INVALID_GEMINI_KEY_MESSAGE =
@@ -34,6 +76,8 @@ export class GeminiApiError extends Error {
 export interface GeminiRequestOptions {
   temperature?: number;
   maxOutputTokens?: number;
+  thinkingLevel?: "minimal" | "low";
+  timeoutMs?: number;
   models?: ReadonlyArray<string>;
 }
 
@@ -297,42 +341,50 @@ export async function streamText(
   }
 
   const models = resolveGeminiModels(opts.models);
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS;
   let lastStatus = 502;
   let lastDetail = "";
 
   for (let i = 0; i < models.length; i += 1) {
     const model = models[i]!;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
-    const maxAttempts = RETRY_DELAYS_MS.length + 1;
+    let includeThinkingConfig = Boolean(opts.thinkingLevel);
 
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const linked = createLinkedAbortController(opts.signal, timeoutMs);
       let res: Response;
       try {
+        const generationConfig: Record<string, unknown> = {
+          temperature: opts.temperature ?? 0.35,
+          ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
+          ...(includeThinkingConfig && opts.thinkingLevel
+            ? { thinkingConfig: { thinkingLevel: opts.thinkingLevel } }
+            : {}),
+        };
+
         res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          signal: opts.signal,
+          signal: linked.controller.signal,
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: opts.temperature ?? 0.35,
-              ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
-            },
+            generationConfig,
           }),
         });
       } catch (networkErr) {
+        linked.cleanup();
         if (opts.signal?.aborted) {
           throw networkErr;
         }
         console.error(
           "TRCKR AI upstream stream error:",
           model,
-          "network",
+          linked.didTimeout() ? `timeout(${timeoutMs}ms)` : "network",
           networkErr instanceof Error ? networkErr.message : String(networkErr),
         );
         lastStatus = 503;
-        if (attempt < RETRY_DELAYS_MS.length) {
-          await sleep(RETRY_DELAYS_MS[attempt]!);
+        if (attempt === 0) {
+          await sleep(STREAM_RETRY_DELAY_MS);
           continue;
         }
         if (i < models.length - 1) break;
@@ -341,6 +393,7 @@ export async function streamText(
 
       if (!res.ok) {
         const rawBody = await res.text();
+        linked.cleanup();
         const detail = parseProviderErrorMessage(rawBody);
         lastStatus = res.status;
         lastDetail = detail;
@@ -350,12 +403,23 @@ export async function streamText(
           model,
           res.status,
           res.statusText,
-          `attempt ${attempt + 1}/${maxAttempts}`,
+          `attempt ${attempt + 1}/2`,
           rawBody.slice(0, 1000),
         );
 
-        if (TRANSIENT_STATUSES.has(res.status) && attempt < 1) {
-          await sleep(RETRY_DELAYS_MS[0]!);
+        // If a model rejects thinkingConfig field, retry cleanly once without it.
+        if (
+          includeThinkingConfig &&
+          res.status === 400 &&
+          /thinking/i.test(detail) &&
+          attempt === 0
+        ) {
+          includeThinkingConfig = false;
+          continue;
+        }
+
+        if (TRANSIENT_STATUSES.has(res.status) && attempt === 0) {
+          await sleep(STREAM_RETRY_DELAY_MS);
           continue;
         }
 
@@ -381,6 +445,7 @@ export async function streamText(
       }
 
       if (!res.body) {
+        linked.cleanup();
         throw new GeminiApiError("TRCKR AI returned an empty stream.", 502);
       }
 
@@ -394,6 +459,7 @@ export async function streamText(
             while (true) {
               const { done, value } = await reader.read();
               if (done) {
+                linked.cleanup();
                 controller.close();
                 return;
               }
@@ -427,6 +493,7 @@ export async function streamText(
               if (emitted) return;
             }
           } catch (err) {
+            linked.cleanup();
             if (opts.signal?.aborted) {
               controller.close();
               return;
@@ -435,6 +502,7 @@ export async function streamText(
           }
         },
         cancel() {
+          linked.cleanup();
           void reader.cancel().catch(() => {});
         },
       });
