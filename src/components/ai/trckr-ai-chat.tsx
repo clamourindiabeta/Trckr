@@ -340,7 +340,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   return (
     <div
       data-ai-chat-shell=""
-      className="mx-auto flex h-full min-h-0 w-full max-w-[900px] flex-col gap-2.5 overflow-hidden px-3 pt-2.5 sm:gap-4 sm:px-6 sm:pt-3"
+      className="mx-auto flex h-full min-h-[calc(100dvh-4.5rem)] w-full max-w-[900px] flex-col gap-2.5 overflow-hidden px-3 pb-[calc(9.25rem+env(safe-area-inset-bottom))] pt-2.5 tablet:min-h-0 tablet:pb-0 sm:gap-4 sm:px-6 sm:pt-3"
     >
       {/* Desktop/tablet header row (hidden on mobile to eliminate duplicate "Aura" heading & truncated subtitle) */}
       <header className="hidden shrink-0 items-center justify-between gap-3 md:flex">
@@ -396,7 +396,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
         <div
           ref={scrollContainerRef}
-          className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-3 pt-1 md:p-6"
+          className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-4 pt-1 md:p-6"
         >
           {messages.length === 0 ? (
             <div className="my-auto flex flex-col items-center gap-3.5 py-2 text-center sm:gap-5 sm:py-8">
@@ -518,8 +518,8 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         </div>
       </section>
 
-      {/* Pinned pill-shaped message composer (sits cleanly above fixed mobile bottom nav) */}
-      <div className="shrink-0 flex flex-col items-center gap-1 pb-[calc(5.5rem+env(safe-area-inset-bottom))] tablet:pb-4 sm:gap-1.5">
+      {/* Pinned pill-shaped message composer (locked right above mobile bottom nav) */}
+      <div className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30 flex flex-col items-center gap-1 tablet:static tablet:inset-x-auto tablet:bottom-auto tablet:z-auto tablet:shrink-0 tablet:pb-4 sm:gap-1.5">
         <form
           onSubmit={handleSubmit}
           className="flex w-full items-end gap-2 rounded-[28px] border border-[var(--divider)] bg-white/95 p-1.5 pl-4 shadow-[0_8px_28px_rgba(23,32,28,0.08)] backdrop-blur-xl sm:p-2 sm:pl-5"
