@@ -368,7 +368,7 @@ export function DashboardClient({
       <div
         aria-hidden="true"
         style={{ height: `${heroHeight}px` }}
-        className="pointer-events-none absolute inset-x-0 top-0 z-0 min-h-[340px] overflow-hidden md:min-h-[460px] lg:min-h-[520px] xl:min-h-[540px]"
+        className="pointer-events-none absolute inset-x-0 top-0 z-0 min-h-[340px] overflow-hidden md:min-h-[540px] lg:min-h-[600px] xl:min-h-[620px]"
       >
         <SceneBackdrop
           scene={activeScene}
@@ -382,7 +382,7 @@ export function DashboardClient({
       <section
         ref={heroRef}
         aria-label="Daily scene and greeting"
-        className="relative -mt-[62px] flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-[80px] tablet:pt-[86px] md:min-h-[460px] md:pb-14 lg:min-h-[520px] lg:pb-16 lg:pt-[92px] xl:min-h-[540px]"
+        className="relative -mt-[62px] flex min-h-[340px] flex-col justify-between gap-5 overflow-visible bg-transparent pb-14 pt-[80px] tablet:pt-[86px] md:min-h-[540px] md:pb-16 lg:min-h-[600px] lg:pb-16 lg:pt-[96px] xl:min-h-[620px]"
       >
 
         {/* Row 2: matches Daily Brief / Bento Grid container edge-for-edge */}

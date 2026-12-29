@@ -849,12 +849,19 @@ html[data-garden-night="true"] [data-garden-glass="true"] .text-muted {
   color: rgba(255, 255, 255, 0.78) !important;
 }
 
-.no-scrollbar {
+/* Hide scrollbars cleanly while keeping mouse wheel, trackpad, touch, and keyboard scrolling working */
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar,
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar,
+.scrollbar-none,
+html,
+body {
   scrollbar-width: none;
   -ms-overflow-style: none;
-}
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
 }
 
 /* Subtle thin scrollbar for fixed-height lists */
