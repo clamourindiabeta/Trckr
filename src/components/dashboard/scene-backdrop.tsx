@@ -81,7 +81,8 @@ function getCelestialArcPosition(scene: ResolvedScene): { cx: number; cy: number
   const t = tMap[scene];
   const cx = Math.round(420 + t * 760);
   const arch = 4 * t * (1 - t); // 0 at horizons, 1 at zenith
-  const cy = Math.round(168 - arch * 98);
+  // Keep zenith low enough that full sun rays (r=76) always clear the top edge by >= 45 SVG units.
+  const cy = Math.round(176 - arch * 54);
   return { cx, cy, t };
 }
 
@@ -444,18 +445,18 @@ export function SceneBackdrop({
           ) : (
             /* Solar corona with gently rotating volumetric light rays */
             <g>
-              <g className="scene-sun-rays" opacity="0.32">
+              <g className="scene-sun-rays" opacity="0.34">
                 {Array.from({ length: 12 }).map((_, i) => (
                   <polygon
                     key={i}
-                    points="0,0 -8,-108 8,-108"
+                    points="0,0 -7,-76 7,-76"
                     fill={p.orbColor}
                     transform={`rotate(${i * 30})`}
                   />
                 ))}
               </g>
-              <circle cx="0" cy="0" r="31" fill={p.orbColor} opacity="0.96" />
-              <circle cx="0" cy="0" r="23" fill="#FFFFFF" opacity="0.58" />
+              <circle cx="0" cy="0" r="28" fill={p.orbColor} opacity="0.96" />
+              <circle cx="0" cy="0" r="21" fill="#FFFFFF" opacity="0.58" />
             </g>
           )}
         </motion.g>
