@@ -198,6 +198,7 @@ export async function POST(request: Request) {
     history?: unknown;
     messages?: unknown;
     attachments?: unknown;
+    incognito?: unknown;
   };
   try {
     body = (await request.json()) as {
@@ -205,11 +206,13 @@ export async function POST(request: Request) {
       history?: unknown;
       messages?: unknown;
       attachments?: unknown;
+      incognito?: unknown;
     };
   } catch {
     return NextResponse.json({ error: "Invalid JSON request." }, { status: 400 });
   }
 
+  const incognito = body.incognito === true;
   const attachments = normalizeAttachments(body.attachments);
 
   let message = typeof body.message === "string" ? body.message.trim() : "";
@@ -321,15 +324,18 @@ export async function POST(request: Request) {
         }
 
         const totalMs = Date.now() - turnStartMs;
-        console.info("[ai/chat] timing", {
-          useRag,
-          hasBinaryMedia,
-          attachmentCount: attachments.length,
-          model: modelUsed,
-          ragMs,
-          firstTokenMs,
-          totalMs,
-        });
+        // Never persist or log session metadata for incognito conversations.
+        if (!incognito) {
+          console.info("[ai/chat] timing", {
+            useRag,
+            hasBinaryMedia,
+            attachmentCount: attachments.length,
+            model: modelUsed,
+            ragMs,
+            firstTokenMs,
+            totalMs,
+          });
+        }
 
         controller.enqueue(
           encodeNdjson({
@@ -337,11 +343,12 @@ export async function POST(request: Request) {
             sources,
             grounded: useRag && sources.length > 0,
             model: modelUsed,
+            ...(incognito ? { incognito: true } : {}),
           }),
         );
       } catch (err) {
         const totalMs = Date.now() - turnStartMs;
-        if (!request.signal.aborted) {
+        if (!request.signal.aborted && !incognito) {
           console.error("Aura chat error:", { totalMs, ragMs, err });
           const messageText =
             err instanceof GeminiApiError

@@ -76,10 +76,10 @@ function getGreetingForTime(name: string, hour: number, seed: number): string {
   const pools =
     hour >= 23 || hour < 5
       ? [
-          `Late night jam session, ${name}?`,
-          `Up late, ${name}?`,
-          `Night owl mode, ${name}?`,
-        ]
+        `Late night jam session, ${name}?`,
+        `Up late, ${name}?`,
+        `Night owl mode, ${name}?`,
+      ]
       : hour < 12
         ? [`Good morning, ${name}`, `Ready to build, ${name}?`]
         : hour < 17
@@ -426,13 +426,13 @@ function sanitizeMessagesForStorage(
       ...(m.imageError ? { imageError: m.imageError } : {}),
       ...(m.attachments
         ? {
-            attachments: m.attachments.map(({ id, kind, name, mimeType }) => ({
-              id,
-              kind,
-              name,
-              mimeType,
-            })),
-          }
+          attachments: m.attachments.map(({ id, kind, name, mimeType }) => ({
+            id,
+            kind,
+            name,
+            mimeType,
+          })),
+        }
         : {}),
     };
   }
@@ -719,10 +719,12 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [imageMode, setImageMode] = useState(false);
   const [writeMode, setWriteMode] = useState(false);
+  const [isIncognito, setIsIncognito] = useState(false);
   const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
   const [previewImage, setPreviewImage] = useState<{ url: string; prompt?: string } | null>(null);
 
   const hydratedRef = useRef(false);
+  const isIncognitoRef = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef(false);
@@ -734,6 +736,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     return createMessageId(prefix, msgSeqRef.current);
   };
   const bottomRef = useRef<HTMLDivElement>(null);
+  const incognitoScrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const greetingName = displayName?.trim().split(/\s+/)[0] || "Sambhav";
@@ -770,6 +773,9 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       const ext = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
       formData.append("audio", blob, `voice.${ext}`);
       formData.append("pathname", "/ai");
+      if (isIncognitoRef.current) {
+        formData.append("incognito", "true");
+      }
 
       const res = await fetch("/api/ai/audio", {
         method: "POST",
@@ -852,8 +858,10 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   }, [greetingName]);
 
   // Upsert completed messages into the active conversation and persist to localStorage.
+  // Strictly skipped whenever Incognito mode is active (memory-only, zero storage writes).
   useEffect(() => {
     if (!hydratedRef.current || typeof window === "undefined") return;
+    if (isIncognito || isIncognitoRef.current) return;
     if (
       messages.length === 0 ||
       messages.some((m) => m.streaming || m.generatingImage)
@@ -888,7 +896,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
     return () => window.clearTimeout(persistTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages]);
+  }, [messages, isIncognito]);
 
   // Close attachment menu, history drawer, or preview lightbox on Escape / outside click.
   useEffect(() => {
@@ -1062,9 +1070,13 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     el.style.overflowY = el.scrollHeight > MAX_TEXTAREA_HEIGHT ? "auto" : "hidden";
   };
 
-  // Auto-scroll the document window cleanly when a new message or streamed chunk arrives.
+  // Auto-scroll the document window (or dark incognito scroll pane) on new message/chunk.
   useEffect(() => {
     if (messages.length === 0) return;
+    if (isIncognito && incognitoScrollRef.current) {
+      incognitoScrollRef.current.scrollTop = incognitoScrollRef.current.scrollHeight;
+      return;
+    }
     const isStreaming = messages.some((m) => m.streaming);
     if (isStreaming) {
       window.scrollTo({ top: document.documentElement.scrollHeight });
@@ -1074,7 +1086,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         behavior: "smooth",
       });
     }
-  }, [messages, loading]);
+  }, [messages, loading, isIncognito]);
 
   const handleStop = () => {
     if (abortRef.current) {
@@ -1088,6 +1100,40 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         .filter((m) => !m.generatingImage)
         .map((m) => (m.streaming ? { ...m, streaming: false } : m)),
     );
+  };
+
+  const handleToggleIncognito = () => {
+    handleStop();
+    stopSpeech();
+    setInput("");
+    setPendingAttachments([]);
+    setImageMode(false);
+    setWriteMode(false);
+    setCopiedId(null);
+    setHistoryOpen(false);
+    resetTextareaHeight();
+
+    if (!isIncognito) {
+      isIncognitoRef.current = true;
+      setIsIncognito(true);
+      setActiveConversationId(null);
+      setMessages([]);
+      show({ message: "Incognito on — this chat won't be saved.", tone: "neutral" });
+    } else {
+      // Wipe temporary incognito messages cleanly from memory and return to normal history.
+      isIncognitoRef.current = false;
+      setIsIncognito(false);
+      if (conversations.length > 0) {
+        setActiveConversationId(conversations[0]!.id);
+        setMessages(conversations[0]!.messages);
+      } else {
+        setActiveConversationId(null);
+        setMessages([]);
+      }
+      show({ message: "Incognito ended — temporary chat cleared.", tone: "neutral" });
+    }
+
+    textareaRef.current?.focus();
   };
 
   const handleNewChat = () => {
@@ -1109,6 +1155,10 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
   const handleSelectConversation = (conv: ChatConversation) => {
     if (loading) handleStop();
     stopSpeech();
+    if (isIncognitoRef.current) {
+      isIncognitoRef.current = false;
+      setIsIncognito(false);
+    }
     setActiveConversationId(conv.id);
     setMessages(conv.messages);
     setInput("");
@@ -1220,6 +1270,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         body: JSON.stringify({
           message: promptText,
           history: payloadHistory,
+          ...(isIncognitoRef.current ? { incognito: true } : {}),
           ...(payloadAttachments.length > 0 ? { attachments: payloadAttachments } : {}),
         }),
       });
@@ -1289,12 +1340,12 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
             prev.map((m) =>
               m.id === assistantId
                 ? {
-                    ...m,
-                    content: finalText || m.content,
-                    sources: finalSources,
-                    grounded: Boolean(evt.grounded),
-                    streaming: false,
-                  }
+                  ...m,
+                  content: finalText || m.content,
+                  sources: finalSources,
+                  grounded: Boolean(evt.grounded),
+                  streaming: false,
+                }
                 : m,
             ),
           );
@@ -1379,11 +1430,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
           prev.map((m) =>
             m.id === assistantId
               ? {
-                  ...m,
-                  content: "",
-                  generatingImage: false,
-                  imageError: errMsg,
-                }
+                ...m,
+                content: "",
+                generatingImage: false,
+                imageError: errMsg,
+              }
               : m,
           ),
         );
@@ -1396,14 +1447,14 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         prev.map((m) =>
           m.id === assistantId
             ? {
-                ...m,
-                content: `Here's the image for **${promptText}**:`,
-                imageUrl: resolvedUrl,
-                generatedImageUrl: resolvedUrl,
-                generatedImagePrompt: json.prompt || promptText,
-                generatingImage: false,
-                imageError: undefined,
-              }
+              ...m,
+              content: `Here's the image for **${promptText}**:`,
+              imageUrl: resolvedUrl,
+              generatedImageUrl: resolvedUrl,
+              generatedImagePrompt: json.prompt || promptText,
+              generatingImage: false,
+              imageError: undefined,
+            }
             : m,
         ),
       );
@@ -1418,11 +1469,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         prev.map((m) =>
           m.id === assistantId
             ? {
-                ...m,
-                content: "",
-                generatingImage: false,
-                imageError: errMsg,
-              }
+              ...m,
+              content: "",
+              generatingImage: false,
+              imageError: errMsg,
+            }
             : m,
         ),
       );
@@ -1458,14 +1509,14 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       content: displayPrompt,
       ...(attachmentsToSend.length > 0
         ? {
-            attachments: attachmentsToSend.map(({ id, kind, name, mimeType, previewUrl }) => ({
-              id,
-              kind,
-              name,
-              mimeType,
-              ...(previewUrl ? { previewUrl } : {}),
-            })),
-          }
+          attachments: attachmentsToSend.map(({ id, kind, name, mimeType, previewUrl }) => ({
+            id,
+            kind,
+            name,
+            mimeType,
+            ...(previewUrl ? { previewUrl } : {}),
+          })),
+        }
         : {}),
     };
     const assistantId = nextMsgId("a");
@@ -1512,10 +1563,10 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     const keptThread = messages.slice(0, userIdx + 1);
     const retryAsImage = Boolean(
       failedMsg.imageError ||
-        failedMsg.imageUrl ||
-        failedMsg.generatedImageUrl ||
-        failedMsg.generatedImagePrompt ||
-        isImageIntent(precedingUser.content),
+      failedMsg.imageUrl ||
+      failedMsg.generatedImageUrl ||
+      failedMsg.generatedImagePrompt ||
+      isImageIntent(precedingUser.content),
     );
 
     stopSpeech();
@@ -1546,6 +1597,189 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       (lastMessage.streaming || lastMessage.generatingImage)
     );
 
+  if (isIncognito) {
+    const incognitoComposer = (
+      <form
+        onSubmit={handleSubmit}
+        className="flex w-full max-w-2xl items-end gap-2 rounded-[26px] border border-neutral-700/80 bg-[#1f1f1f] p-2 pl-4 shadow-[0_12px_40px_rgba(0,0,0,0.45)] focus-within:border-neutral-500"
+      >
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={input}
+          disabled={loading}
+          onChange={handleTextareaChange}
+          onPaste={handleTextareaPaste}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void sendMessage(input);
+            }
+          }}
+          placeholder="How can I help you today?"
+          aria-label="Message Aura privately"
+          maxLength={4000}
+          className="max-h-[144px] min-h-[40px] flex-1 resize-none overflow-y-hidden bg-transparent py-2 text-sm leading-6 text-neutral-100 placeholder:text-neutral-400 outline-none disabled:opacity-60"
+        />
+
+        {loading && !voiceRecorder.recording ? (
+          <button
+            type="button"
+            onClick={handleStop}
+            className="mb-0.5 inline-flex h-9 shrink-0 self-end items-center gap-1.5 rounded-full border border-neutral-600 bg-neutral-800 px-3.5 text-xs font-semibold text-neutral-100 transition hover:bg-neutral-700 cursor-pointer"
+          >
+            <span className="h-2 w-2 rounded-[2px] bg-neutral-200" aria-hidden="true" />
+            Stop
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!input.trim() || loading}
+            aria-label="Send private message"
+            className="mb-0.5 flex h-9 w-9 shrink-0 self-end items-center justify-center rounded-full bg-neutral-100 text-neutral-900 transition hover:bg-white disabled:opacity-35 cursor-pointer"
+          >
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+              <path d="M10 15.5V4.5" />
+              <path d="M5.5 9L10 4.5L14.5 9" />
+            </svg>
+          </button>
+        )}
+      </form>
+    );
+
+    return (
+      <div className="fixed inset-0 z-50 flex h-[100dvh] flex-col bg-[#141414] text-neutral-100">
+        {/* Single floating Exit (X) icon pinned top-right with Android safe-area inset */}
+        <button
+          type="button"
+          onClick={handleToggleIncognito}
+          aria-label="Exit incognito mode"
+          title="Exit incognito mode"
+          className="fixed right-5 top-[max(1.25rem,env(safe-area-inset-top))] z-50 flex items-center justify-center rounded-full bg-neutral-800/80 p-2.5 text-neutral-200 transition-all hover:bg-neutral-700 cursor-pointer"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-5 w-5">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+
+        {messages.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-6 px-5 pt-[env(safe-area-inset-top)] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center">
+            <div className="flex flex-col items-center gap-3.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/icon.png"
+                alt="Aura"
+                width={48}
+                height={48}
+                className="h-12 w-12 object-contain drop-shadow-[0_6px_18px_rgba(139,92,246,0.3)]"
+              />
+              <h1 className="font-heading text-3xl font-medium tracking-tight text-neutral-100 sm:text-4xl">
+                You’re incognito
+              </h1>
+            </div>
+
+            {incognitoComposer}
+
+            <p className="text-xs text-neutral-400">
+              Incognito chats aren&apos;t saved to history or device storage.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div
+              ref={incognitoScrollRef}
+              className="flex-1 min-h-0 overflow-y-auto px-4 pt-[max(4.5rem,calc(env(safe-area-inset-top)+3.5rem))] pb-6 sm:px-6"
+            >
+              <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 sm:gap-5">
+                {messages.map((msg) => {
+                  const isUser = msg.role === "user";
+                  const imgSrc = msg.imageUrl || msg.generatedImageUrl;
+                  return (
+                    <article
+                      key={msg.id}
+                      className={cn("flex flex-col", isUser ? "items-end" : "items-start")}
+                    >
+                      {isUser ? (
+                        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-[22px] rounded-br-md bg-neutral-800 px-4 py-3 text-sm leading-relaxed text-neutral-100">
+                          {msg.content}
+                        </div>
+                      ) : (
+                        <div className="flex w-full items-start gap-3">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src="/icon.png"
+                            alt="Aura"
+                            width={26}
+                            height={26}
+                            className="mt-0.5 h-[26px] w-[26px] shrink-0 object-contain"
+                          />
+                          <div className="min-w-0 flex-1 text-sm leading-relaxed text-neutral-100 [&_*]:!text-neutral-100 [&_blockquote]:!border-neutral-600 [&_code]:!bg-neutral-800 [&_pre]:!bg-neutral-900">
+                            {msg.generatingImage ? (
+                              <ImageGenerationCard />
+                            ) : msg.imageError ? (
+                              <p className="rounded-2xl border border-red-900/60 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-200">
+                                {msg.imageError}
+                              </p>
+                            ) : (
+                              <>
+                                {msg.content ? <SafeMarkdown text={msg.content} /> : null}
+                                {imgSrc ? (
+                                  <div className="pt-2">
+                                    <RevealedGeneratedImage
+                                      src={imgSrc}
+                                      alt={msg.generatedImagePrompt || "Generated image"}
+                                      onClick={() =>
+                                        setPreviewImage({
+                                          url: imgSrc,
+                                          prompt: msg.generatedImagePrompt,
+                                        })
+                                      }
+                                      onError={() =>
+                                        setFailedImageIds((prev) => ({
+                                          ...prev,
+                                          [msg.id]: true,
+                                        }))
+                                      }
+                                    />
+                                  </div>
+                                ) : null}
+                              </>
+                            )}
+                            {msg.streaming ? (
+                              <span
+                                aria-hidden="true"
+                                className="mt-1 inline-block h-2 w-2 animate-pulse rounded-full bg-neutral-300"
+                              />
+                            ) : null}
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+
+                {showWaitingPill ? (
+                  <div className="flex items-center gap-3 text-xs text-neutral-400">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/icon.png" alt="" width={26} height={26} className="h-[26px] w-[26px] opacity-80" />
+                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-600 border-t-neutral-200" />
+                    <span>{statusLabel}</span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="shrink-0 flex justify-center px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+              {incognitoComposer}
+            </div>
+          </>
+        )}
+
+        <ToastViewport toasts={toasts} onDismiss={dismiss} />
+      </div>
+    );
+  }
+
   return (
     <div
       data-ai-chat-shell=""
@@ -1573,6 +1807,27 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={isIncognito}
+            onClick={handleToggleIncognito}
+            title={isIncognito ? "Exit Incognito mode" : "Start Incognito chat (won't be saved)"}
+            className={cn(
+              "inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold shadow-xs transition cursor-pointer",
+              isIncognito
+                ? "border-slate-800 bg-slate-900 text-white hover:bg-slate-800"
+                : "border-[var(--divider)] bg-white/85 text-ink hover:border-[var(--accent-primary)] hover:bg-white",
+            )}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+              <path d="M10.58 10.58A2 2 0 0 0 13.42 13.42" />
+              <path d="M9.88 4.24A10.94 10.94 0 0 1 12 4c5.05 0 9.27 3.11 11 7.5a11.77 11.77 0 0 1-2.16 3.19" />
+              <path d="M6.61 6.61A13.53 13.53 0 0 0 1 11.5C2.73 15.89 6.95 19 12 19a9.74 9.74 0 0 0 5.39-1.61" />
+              <path d="M2 2l20 20" />
+            </svg>
+            Incognito
+          </button>
+
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
@@ -1606,10 +1861,35 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       {/* Main chat canvas (normal document flow — expands downward naturally with zero scroll trap) */}
       <section
         aria-label="Aura conversation"
-        className="relative flex flex-col rounded-[24px] border border-white/80 bg-white/75 shadow-[0_8px_32px_rgba(23,32,28,0.045)] backdrop-blur-xl sm:rounded-[28px]"
+        className={cn(
+          "relative flex flex-col rounded-[24px] shadow-[0_8px_32px_rgba(23,32,28,0.045)] backdrop-blur-xl transition-colors sm:rounded-[28px]",
+          isIncognito
+            ? "border border-dashed border-slate-400/80 bg-slate-100/75"
+            : "border border-white/80 bg-white/75",
+        )}
       >
-        {/* Compact mobile-only History + "+ New chat" pills inside top-right corner of the chat area */}
-        <div className="flex shrink-0 items-center justify-end gap-2 px-3 pt-3 md:hidden">
+        {/* Compact mobile-only Incognito + History + "+ New chat" pills inside top-right corner */}
+        <div className="flex shrink-0 items-center justify-end gap-1.5 px-3 pt-3 md:hidden">
+          <button
+            type="button"
+            aria-pressed={isIncognito}
+            aria-label={isIncognito ? "Exit Incognito mode" : "Start Incognito chat"}
+            onClick={handleToggleIncognito}
+            className={cn(
+              "inline-flex min-h-[34px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold shadow-xs transition cursor-pointer",
+              isIncognito
+                ? "border-slate-800 bg-slate-900 text-white"
+                : "border-[var(--divider)] bg-white/90 text-ink hover:border-[var(--accent-primary)] hover:bg-white",
+            )}
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3">
+              <path d="M10.58 10.58A2 2 0 0 0 13.42 13.42" />
+              <path d="M9.88 4.24A10.94 10.94 0 0 1 12 4c5.05 0 9.27 3.11 11 7.5a11.77 11.77 0 0 1-2.16 3.19" />
+              <path d="M6.61 6.61A13.53 13.53 0 0 0 1 11.5C2.73 15.89 6.95 19 12 19a9.74 9.74 0 0 0 5.39-1.61" />
+              <path d="M2 2l20 20" />
+            </svg>
+            Incognito
+          </button>
           <button
             type="button"
             aria-label="Open chat history"
@@ -1633,6 +1913,24 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
             New chat
           </button>
         </div>
+
+        {isIncognito ? (
+          <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-dashed border-slate-400/70 bg-slate-900 px-3.5 py-2 text-xs text-slate-100 sm:mx-6 sm:mt-4">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+              <p className="truncate font-medium">
+                Incognito · Not saved to history or device storage
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleIncognito}
+              className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white transition hover:bg-white/25 cursor-pointer"
+            >
+              Exit
+            </button>
+          </div>
+        ) : null}
 
         <div className="flex flex-col px-4 pt-1 pb-6 tablet:p-6">
           {messages.length === 0 ? (
@@ -2051,7 +2349,12 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
 
           <form
             onSubmit={handleSubmit}
-            className="pointer-events-auto relative flex w-full items-end gap-2 rounded-[28px] border border-[var(--divider)] bg-white/95 p-1.5 pl-2 shadow-[0_8px_28px_rgba(23,32,28,0.08)] backdrop-blur-xl sm:p-2 sm:pl-2.5"
+            className={cn(
+              "pointer-events-auto relative flex w-full items-end gap-2 rounded-[28px] p-1.5 pl-2 backdrop-blur-xl transition-colors sm:p-2 sm:pl-2.5",
+              isIncognito
+                ? "border border-dashed border-slate-500/85 bg-slate-900/[0.06] shadow-[0_8px_28px_rgba(15,23,42,0.12)] ring-1 ring-slate-800/15"
+                : "border border-[var(--divider)] bg-white/95 shadow-[0_8px_28px_rgba(23,32,28,0.08)]",
+            )}
           >
             {/* Hidden file input (no capture attribute so Android opens library + file picker) */}
             <input
@@ -2121,6 +2424,25 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                     </svg>
                     <span>{imageMode ? "Generating image ✓" : "Generate image"}</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenuOpen(false);
+                      handleToggleIncognito();
+                    }}
+                    className={cn(
+                      "flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium transition hover:bg-[var(--paper)] cursor-pointer",
+                      isIncognito ? "font-semibold text-slate-900" : "text-ink",
+                    )}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-muted">
+                      <path d="M10.58 10.58A2 2 0 0 0 13.42 13.42" />
+                      <path d="M9.88 4.24A10.94 10.94 0 0 1 12 4c5.05 0 9.27 3.11 11 7.5a11.77 11.77 0 0 1-2.16 3.19" />
+                      <path d="M6.61 6.61A13.53 13.53 0 0 0 1 11.5C2.73 15.89 6.95 19 12 19a9.74 9.74 0 0 0 5.39-1.61" />
+                      <path d="M2 2l20 20" />
+                    </svg>
+                    <span>{isIncognito ? "Incognito mode ✓" : "Incognito chat"}</span>
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -2158,11 +2480,13 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                   }
                 }}
                 placeholder={
-                  imageMode
-                    ? "Describe the image you want to create..."
-                    : writeMode
-                      ? "What would you like to write or edit?"
-                      : "Ask Aura anything..."
+                  isIncognito
+                    ? "Ask Aura privately (not saved)..."
+                    : imageMode
+                      ? "Describe the image you want to create..."
+                      : writeMode
+                        ? "What would you like to write or edit?"
+                        : "Ask Aura anything..."
                 }
                 aria-label="Message Aura"
                 maxLength={4000}

@@ -89,6 +89,7 @@ export async function POST(request: Request) {
     );
   }
 
+  const incognito = formData.get("incognito") === "true";
   const routeContext =
     typeof formData.get("pathname") === "string"
       ? String(formData.get("pathname")).slice(0, 80)
@@ -223,13 +224,15 @@ export async function POST(request: Request) {
         reply = "I heard you—could you say that one more time?";
       }
 
-      console.info("[ai/audio] success", {
-        model,
-        mimeType,
-        bytes: audioField.size,
-      });
+      if (!incognito) {
+        console.info("[ai/audio] success", {
+          model,
+          mimeType,
+          bytes: audioField.size,
+        });
+      }
 
-      return NextResponse.json({ transcript, reply });
+      return NextResponse.json({ transcript, reply, ...(incognito ? { incognito: true } : {}) });
     } catch (err) {
       clearTimeout(timer);
       console.error(`Aura audio request failed (${model}):`, err);
