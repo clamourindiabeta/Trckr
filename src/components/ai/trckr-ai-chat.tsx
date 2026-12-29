@@ -302,7 +302,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
     loading && !(lastMessage?.role === "assistant" && lastMessage.streaming);
 
   return (
-    <div className="mx-auto flex min-h-[calc(100svh-120px)] w-full max-w-[900px] flex-col gap-5 px-4 py-4 tablet:px-6">
+    <div className="mx-auto flex min-h-[calc(100dvh-120px)] w-full max-w-[900px] flex-col gap-4 px-4 py-3 sm:gap-5 sm:px-6 sm:py-4">
       {/* Header row */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -390,11 +390,11 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
                   )}
                 >
                   {isUser ? (
-                    <div className="max-w-[85%] rounded-[22px] rounded-br-md bg-[var(--accent-primary)] px-4 py-3 text-sm leading-relaxed text-white shadow-xs">
+                    <div className="max-w-[88%] rounded-[22px] rounded-br-md bg-[var(--accent-primary)] px-4 py-3 text-sm leading-relaxed text-white shadow-xs sm:max-w-[78%]">
                       {msg.content}
                     </div>
                   ) : (
-                    <div className="flex w-full max-w-[92%] items-start gap-3">
+                    <div className="flex w-full max-w-[94%] items-start gap-2.5 sm:max-w-[84%] sm:gap-3">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src="/favicon.svg"
@@ -461,7 +461,7 @@ export function TrckrAiChat({ displayName }: TrckrAiChatProps) {
       </section>
 
       {/* Pill-shaped message composer + connection status */}
-      <div className="sticky bottom-20 z-20 flex flex-col items-center gap-2 tablet:bottom-4">
+      <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 flex flex-col items-center gap-1.5 pb-[env(safe-area-inset-bottom)] tablet:bottom-4 tablet:pb-0">
         <form
           onSubmit={handleSubmit}
           className="flex w-full items-end gap-2 rounded-[28px] border border-[var(--divider)] bg-white/95 p-2 pl-5 shadow-[0_8px_28px_rgba(23,32,28,0.08)] backdrop-blur-xl"

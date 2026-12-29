@@ -47,7 +47,7 @@ export function AppShell({
       defaultPriority={profile.default_priority}
     >
       <div
-        className="relative flex min-h-[100svh] w-full overflow-x-clip text-ink transition-colors duration-[var(--duration-standard)]"
+        className="relative flex min-h-[100dvh] w-full max-w-full overflow-x-hidden text-ink transition-colors duration-[var(--duration-standard)]"
         style={{ background: "var(--canvas-gradient)" }}
       >
         <ThemeSync

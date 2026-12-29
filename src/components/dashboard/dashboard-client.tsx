@@ -352,7 +352,7 @@ export function DashboardClient({
       {/* FULL-BLEED ATMOSPHERIC SCENE HEADER (Row 2 starts cleanly below sticky Row 1 AppHeader — zero overlap) */}
       <section
         aria-label="Daily scene and greeting"
-        className="relative -mt-[64px] flex min-h-[360px] flex-col justify-between gap-6 overflow-hidden px-5 pb-16 pt-[82px] tablet:-ml-[92px] tablet:min-h-[380px] tablet:pl-[124px] tablet:pr-8 tablet:pt-[86px] laptop:-ml-[268px] laptop:min-h-[400px] laptop:pl-[308px] laptop:pr-10 laptop:pt-[90px]"
+        className="relative -mt-[64px] flex min-h-[340px] flex-col justify-between gap-5 overflow-hidden px-4 pb-14 pt-[80px] sm:px-6 tablet:-ml-[92px] tablet:min-h-[380px] tablet:pl-[124px] tablet:pr-8 tablet:pt-[86px] laptop:-ml-[268px] laptop:min-h-[400px] laptop:pl-[308px] laptop:pr-10 laptop:pt-[90px]"
       >
         <SceneBackdrop
           scene={activeScene}
@@ -378,7 +378,7 @@ export function DashboardClient({
             <h1
               aria-label={greeting}
               className={cn(
-                "font-heading text-4xl font-medium leading-[1.08] tracking-tight tablet:text-[44px] laptop:text-5xl",
+                "font-heading text-3xl font-medium leading-[1.08] tracking-tight sm:text-4xl lg:text-5xl",
                 isNightScene || activeScene === "evening"
                   ? "text-[#EDF2EE]"
                   : "text-[#1F3029]",

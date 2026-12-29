@@ -1,13 +1,18 @@
+import { cache } from "react";
 import { createClient } from "@/lib/data/supabase/server";
 import { mapProfileDbError } from "@/lib/validations/onboarding";
 import { PROFILE_SELECT_COLUMNS, type UserProfile } from "@/types/profile";
 
-export async function getCurrentProfile(): Promise<{
+/**
+ * Per-request memoized profile loader. Deduplicates auth + profile queries shared
+ * between `(dashboard)/layout.tsx` and child page Server Components on navigation.
+ */
+export const getCurrentProfile = cache(async (): Promise<{
   userId: string | null;
   email: string | null;
   profile: UserProfile | null;
   error: string | null;
-}> {
+}> => {
   const supabase = await createClient();
   const {
     data: { user },
@@ -39,24 +44,24 @@ export async function getCurrentProfile(): Promise<{
     profile: (data as UserProfile | null) ?? null,
     error: null,
   };
-}
+});
 
-/** Resolves a short-lived signed URL for a private `planner` bucket avatar path. */
-export async function getSignedAvatarUrl(
-  avatarPath: string | null | undefined,
-): Promise<string | null> {
-  if (!avatarPath || typeof avatarPath !== "string") return null;
-  const trimmed = avatarPath.trim();
-  if (!trimmed) return null;
-  if (/^https:\/\//i.test(trimmed)) return trimmed;
+/** Per-request memoized signed URL resolver for private `planner` bucket avatars. */
+export const getSignedAvatarUrl = cache(
+  async (avatarPath: string | null | undefined): Promise<string | null> => {
+    if (!avatarPath || typeof avatarPath !== "string") return null;
+    const trimmed = avatarPath.trim();
+    if (!trimmed) return null;
+    if (/^https:\/\//i.test(trimmed)) return trimmed;
 
-  const supabase = await createClient();
-  const { data, error } = await supabase.storage
-    .from("planner")
-    .createSignedUrl(trimmed, 60 * 60);
+    const supabase = await createClient();
+    const { data, error } = await supabase.storage
+      .from("planner")
+      .createSignedUrl(trimmed, 60 * 60);
 
-  if (error || !data?.signedUrl) {
-    return null;
-  }
-  return data.signedUrl;
-}
+    if (error || !data?.signedUrl) {
+      return null;
+    }
+    return data.signedUrl;
+  },
+);

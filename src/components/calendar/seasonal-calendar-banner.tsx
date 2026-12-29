@@ -106,7 +106,7 @@ export function SeasonalCalendarBanner({
   return (
     <section
       aria-label="Calendar seasonal header"
-      className="relative flex min-h-[240px] flex-col justify-between overflow-hidden rounded-[24px] border border-white/20 p-6 text-white shadow-[var(--shadow-2)] transition-all duration-500 dark:border-white/12 tablet:min-h-[270px] tablet:p-8"
+      className="relative flex min-h-[220px] flex-col justify-between gap-4 overflow-hidden rounded-[24px] border border-white/20 p-4 text-white shadow-[var(--shadow-2)] transition-all duration-500 sm:p-6 tablet:min-h-[260px] tablet:p-8"
       style={{ background: meta.lightGradient }}
     >
       {/* Layer 0: Seasonal SVG backdrop */}
@@ -121,22 +121,22 @@ export function SeasonalCalendarBanner({
         className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0F1722]/75 via-[#0F1722]/25 to-[#0F1722]/40"
       />
 
-      {/* TOP ROW — Bare Fraunces title + airy controls left; View switcher + Add event right */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1">
+      {/* TOP ROW — Clean stacking on mobile, balanced single row on desktop */}
+      <div className="relative z-10 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               aria-label="Previous"
               onClick={() => onNavigate(stepCalendarDate(anchorDate, view, -1))}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white backdrop-blur-md transition hover:bg-white/20 cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white backdrop-blur-md transition hover:bg-white/20 cursor-pointer"
             >
               <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
                 <path d="M12.5 5L7.5 10L12.5 15" />
               </svg>
             </button>
 
-            <h1 className="px-2 font-heading text-2xl font-medium tracking-tight text-white drop-shadow-sm tablet:text-[32px]">
+            <h1 className="truncate px-1.5 font-heading text-2xl font-medium tracking-tight text-white drop-shadow-sm sm:text-3xl lg:text-[32px]">
               {formatMonthYearTitle(year, month)}
             </h1>
 
@@ -144,7 +144,7 @@ export function SeasonalCalendarBanner({
               type="button"
               aria-label="Next"
               onClick={() => onNavigate(stepCalendarDate(anchorDate, view, 1))}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white backdrop-blur-md transition hover:bg-white/20 cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.08] text-white backdrop-blur-md transition hover:bg-white/20 cursor-pointer"
             >
               <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
                 <path d="M7.5 5L12.5 10L7.5 15" />
@@ -194,12 +194,12 @@ export function SeasonalCalendarBanner({
           </div>
         </div>
 
-        {/* Right: View Switcher + Add Event */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        {/* Right: View Switcher + Add Event (wraps cleanly on mobile) */}
+        <div className="flex flex-wrap items-center gap-2">
           <div
             role="tablist"
             aria-label="Calendar view"
-            className="inline-flex items-center gap-0.5 rounded-full border border-white/15 bg-white/[0.08] p-1 backdrop-blur-md"
+            className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-white/15 bg-white/[0.08] p-1 backdrop-blur-md scrollbar-none"
           >
             {VIEW_TABS.map((tab) => {
               const active = view === tab.id;
@@ -246,7 +246,7 @@ export function SeasonalCalendarBanner({
       </div>
 
       {/* MIDDLE OPEN BREATHING SPACE — Let winter peaks, moon & snow shine through */}
-      <div className="min-h-[48px] flex-1 tablet:min-h-[68px]" aria-hidden="true" />
+      <div className="hidden min-h-[36px] flex-1 tablet:block tablet:min-h-[60px]" aria-hidden="true" />
 
       {/* BOTTOM CLUSTER — Subtle status line directly above the clean frosted docks */}
       <div className="relative z-10 flex flex-col gap-2.5">

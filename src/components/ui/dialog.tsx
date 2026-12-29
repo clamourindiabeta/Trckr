@@ -63,10 +63,10 @@ export function Dialog({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         className={cn(
-          "w-full border border-divider bg-surface text-ink shadow-[var(--shadow-3)] transition-transform duration-[var(--duration-standard)] ease-[var(--ease-enter)]",
+          "border border-divider bg-surface text-ink shadow-[var(--shadow-3)] transition-transform duration-[var(--duration-standard)] ease-[var(--ease-enter)]",
           variant === "sheet"
-            ? "safe-pb max-h-[85svh] overflow-y-auto rounded-t-[var(--radius-sheet)] p-6 tablet:max-w-lg tablet:rounded-[var(--radius-card)]"
-            : "max-h-[85svh] max-w-lg overflow-y-auto rounded-[var(--radius-card)] p-6",
+            ? "max-h-[90dvh] w-full overflow-y-auto rounded-t-[var(--radius-sheet)] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:max-w-lg sm:rounded-[var(--radius-card)] sm:p-6"
+            : "max-h-[90dvh] w-[calc(100vw-2rem)] overflow-y-auto rounded-[var(--radius-card)] p-5 sm:max-w-lg sm:p-6",
           className,
         )}
       >

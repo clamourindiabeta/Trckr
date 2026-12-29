@@ -25,7 +25,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
       {/* Tablet floating frosted-glass icon rail (600–1023px) */}
       <aside
         aria-label="Primary navigation"
-        className="fixed left-3 top-3 z-30 hidden h-[calc(100svh-24px)] w-[68px] flex-col items-center justify-between rounded-[24px] border border-white/60 bg-white/45 py-4 pb-6 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-2xl dark:border-white/12 dark:bg-[#0B1210]/65 dark:backdrop-blur-xl dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] tablet:flex laptop:hidden"
+        className="fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[68px] flex-col items-center justify-between rounded-[24px] border border-white/60 bg-white/45 py-4 pb-6 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-2xl tablet:flex laptop:hidden"
       >
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
           <Link
@@ -39,9 +39,10 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
             const active = isNavActive(pathname, item.href);
             return (
               <Tooltip key={item.href} content={item.label}>
-                <Link
-                  href={item.href}
-                  aria-label={item.label}
+                  <Link
+                    href={item.href}
+                    prefetch={true}
+                    aria-label={item.label}
                   aria-current={active ? "page" : undefined}
                   className={cn(
                     "relative flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[14px] transition-[background-color,color,box-shadow] duration-[var(--duration-instant)]",
@@ -84,7 +85,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
       {/* Laptop & Wide floating frosted-glass overlay sidebar (1024px+) */}
       <aside
         aria-label="Primary navigation"
-        className="fixed left-3 top-3 z-30 hidden h-[calc(100svh-24px)] w-[244px] flex-col justify-between rounded-[24px] border border-white/60 bg-white/45 px-3.5 pb-6 pt-5 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-2xl dark:border-white/12 dark:bg-[#0B1210]/65 dark:backdrop-blur-xl dark:shadow-[0_8px_32px_rgba(0,0,0,0.45)] laptop:flex"
+        className="fixed left-3 top-3 z-30 hidden h-[calc(100dvh-24px)] w-[244px] flex-col justify-between rounded-[24px] border border-white/60 bg-white/45 px-3.5 pb-6 pt-5 shadow-[0_8px_32px_rgba(31,38,135,0.08)] backdrop-blur-2xl laptop:flex"
       >
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pr-0.5 pb-2">
           <Link
@@ -111,6 +112,7 @@ export function SidebarNav({ yearLabel, wordOfYear }: SidebarNavProps) {
                     <Link
                       key={item.href}
                       href={item.href}
+                      prefetch={true}
                       aria-current={active ? "page" : undefined}
                       className={cn(
                         "flex min-h-[42px] items-center justify-between gap-3 rounded-[14px] px-3.5 text-sm font-medium transition-[background-color,color,box-shadow] duration-[var(--duration-instant)]",

@@ -332,7 +332,8 @@ export function CalendarClient({
       {/* MONTH VIEW (Stacked on phone, side-by-side grid + day list on laptop) */}
       {view === "month" ? (
         <div className="grid gap-6 laptop:grid-cols-3">
-          <div className="overflow-hidden rounded-[var(--radius-card)] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] shadow-[var(--shadow-1)] backdrop-blur-xl laptop:col-span-2">
+          <div className="overflow-x-auto rounded-[var(--radius-card)] border border-[var(--glass-border)] bg-[var(--glass-bg-strong)] shadow-[var(--shadow-1)] backdrop-blur-xl laptop:col-span-2">
+            <div className="min-w-[336px]">
             <div className="grid grid-cols-7 border-b border-divider bg-surface-raised/80">
               {weekdayLabels.map((label) => (
                 <div
@@ -459,6 +460,7 @@ export function CalendarClient({
                   </button>
                 );
               })}
+            </div>
             </div>
           </div>
 

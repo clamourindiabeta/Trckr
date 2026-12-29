@@ -21,7 +21,7 @@ export function PageContainer({
   return (
     <div
       className={cn(
-        "mx-auto w-full px-4 py-6 tablet:px-6 laptop:px-8",
+        "mx-auto w-full max-w-full overflow-x-hidden px-4 py-5 sm:px-6 lg:px-8",
         SIZE_CLASSES[size],
         className,
       )}

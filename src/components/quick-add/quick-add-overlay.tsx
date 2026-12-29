@@ -387,7 +387,7 @@ export function QuickAddOverlay({
         aria-labelledby={titleId}
         aria-describedby={descId}
         tabIndex={-1}
-        className="safe-pb max-h-[88svh] w-full overflow-y-auto rounded-t-[28px] border border-divider/60 bg-surface p-6 text-ink shadow-xl shadow-[var(--shadow-3)] outline-none transition-transform duration-[var(--duration-standard)] ease-[var(--ease-enter)] tablet:max-w-[468px] tablet:rounded-[28px] tablet:p-7"
+        className="max-h-[90dvh] w-full overflow-y-auto rounded-t-[28px] border border-divider/60 bg-surface p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] text-ink shadow-xl shadow-[var(--shadow-3)] outline-none transition-transform duration-[var(--duration-standard)] ease-[var(--ease-enter)] sm:max-w-lg tablet:rounded-[28px] tablet:p-7"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-4">
