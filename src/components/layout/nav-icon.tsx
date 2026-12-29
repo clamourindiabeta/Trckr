@@ -16,6 +16,13 @@ export function NavIcon({ name, className = "h-5 w-5 shrink-0" }: NavIconProps) 
           <rect x="14" y="14" width="7" height="7" rx="1.5" />
         </svg>
       );
+    case "ai":
+      return (
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.5l-1.9-5.4L5 10.2l5.1-1.9L12 3Z" />
+          <path d="M18.5 16l.8 2 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8.8-2Z" />
+        </svg>
+      );
     case "habits":
       return (
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className}>

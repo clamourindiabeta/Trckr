@@ -1,5 +1,6 @@
 export type NavIconKey =
   | "dashboard"
+  | "ai"
   | "habits"
   | "tasks"
   | "calendar"
@@ -34,6 +35,7 @@ export const NAV_GROUPS: ReadonlyArray<{
     label: "Plan",
     items: [
       { href: "/dashboard", label: "Dashboard", shortLabel: "Today", icon: "dashboard", group: "plan" },
+      { href: "/ai", label: "TRCKR AI", shortLabel: "AI", icon: "ai", group: "plan" },
       { href: "/habits", label: "Habits", icon: "habits", group: "plan" },
       { href: "/tasks", label: "Tasks", icon: "tasks", group: "plan" },
       { href: "/calendar", label: "Calendar", icon: "calendar", group: "plan" },
