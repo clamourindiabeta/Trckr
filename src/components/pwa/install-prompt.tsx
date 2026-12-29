@@ -164,16 +164,14 @@ export function PwaInstallPrompt() {
       </button>
 
       <div className="flex items-start gap-3 pr-6">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-stone-200/70 bg-stone-50 shadow-xs">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/icon.png"
-            alt="Aura"
-            width={30}
-            height={30}
-            className="h-[30px] w-[30px] object-contain"
-          />
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/icon.png"
+          alt="Aura"
+          width={40}
+          height={40}
+          className="h-10 w-10 shrink-0 object-contain drop-shadow-[0_4px_12px_rgba(124,58,237,0.18)]"
+        />
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">

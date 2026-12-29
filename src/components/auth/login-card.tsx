@@ -365,11 +365,14 @@ export function LoginCard({
         </svg>
 
         <div className="relative z-10 flex items-center gap-3">
-          <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-white/85 shadow-[0_10px_28px_rgba(124,58,237,0.16)] ring-1 ring-slate-200/80 backdrop-blur-md">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-2xl bg-gradient-to-br from-cyan-400/20 via-violet-500/20 to-pink-400/20 blur-md" />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icon.png" alt="Aura" width={34} height={34} className="relative h-[34px] w-[34px] object-contain" />
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icon.png"
+            alt="Aura"
+            width={44}
+            height={44}
+            className="h-11 w-11 shrink-0 object-contain drop-shadow-[0_6px_16px_rgba(124,58,237,0.22)]"
+          />
           <span className="font-heading text-xl font-semibold tracking-tight text-slate-900">
             Aura
           </span>
@@ -409,11 +412,15 @@ export function LoginCard({
       <main className="flex min-h-[100dvh] w-full flex-col justify-center bg-white px-6 py-10">
         <div className="mx-auto flex w-full max-w-sm flex-col">
           {/* Mobile-only Aura mark */}
-          <div className="mb-5 flex lg:hidden">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 shadow-[0_6px_20px_rgba(124,58,237,0.12)] ring-1 ring-slate-200/80">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/icon.png" alt="Aura" width={34} height={34} className="h-[34px] w-[34px] object-contain" />
-            </div>
+          <div className="mb-4 flex lg:hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icon.png"
+              alt="Aura"
+              width={44}
+              height={44}
+              className="h-11 w-11 shrink-0 object-contain drop-shadow-[0_6px_16px_rgba(124,58,237,0.2)]"
+            />
           </div>
 
           {/* Static wordmark + dynamic subtitle */}
