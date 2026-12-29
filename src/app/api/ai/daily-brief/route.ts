@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { GeminiApiError, generateJson } from "@/lib/ai/gemini";
+import { generateJson } from "@/lib/ai/gemini";
 import { createClient } from "@/lib/data/supabase/server";
 import { getToday, parseCalendarDate } from "@/lib/dates";
 
@@ -10,6 +10,41 @@ export interface DailyBriefResult {
   nextAction: string;
   reason: string;
   model: string;
+  source: "ai" | "local";
+}
+
+function buildLocalDailyBrief(params: {
+  taskCount: number;
+  habitCount: number;
+  topTaskTitle: string | null;
+  topHabitName: string | null;
+  water: number;
+  waterTarget: number;
+}): DailyBriefResult {
+  const { taskCount, habitCount, topTaskTitle, topHabitName, water, waterTarget } = params;
+  const taskLabel = `${taskCount} ${taskCount === 1 ? "task" : "tasks"}`;
+  const habitLabel = `${habitCount} ${habitCount === 1 ? "habit" : "habits"}`;
+
+  let nextAction = "Review your top priority";
+  let reason = "Starts your day with calm momentum.";
+  if (topTaskTitle) {
+    nextAction = topTaskTitle.slice(0, 80);
+    reason = "Your highest-priority pending task today.";
+  } else if (topHabitName) {
+    nextAction = topHabitName.slice(0, 80);
+    reason = "Keeps your daily routine streak alive.";
+  } else if (water < waterTarget) {
+    nextAction = "Drink a glass of water";
+    reason = `Currently ${water}/${waterTarget} glasses logged today.`;
+  }
+
+  return {
+    brief: `You have ${taskLabel} and ${habitLabel} pending today — start with your highest-priority item.`,
+    nextAction,
+    reason,
+    model: "local",
+    source: "local",
+  };
 }
 
 export async function POST() {
@@ -88,6 +123,9 @@ export async function POST() {
     "Suggest the SINGLE best next action to take right now. Keep the tone warm, calm, crisp, and zero-fluff. No emojis.",
   ].join("\n");
 
+  const topTaskRow = todosRes.data?.[0] ?? null;
+  const pendingHabitsRaw = (habitsRes.data ?? []).filter((h) => !doneIds.has(h.habit_id));
+
   try {
     const res = await generateJson<{
       brief?: string;
@@ -113,15 +151,19 @@ export async function POST() {
           ? res.data.reason.trim().slice(0, 140)
           : "Builds immediate momentum for the rest of your day.",
       model: res.model,
+      source: "ai",
     } satisfies DailyBriefResult);
   } catch (err) {
-    console.error("[ai/daily-brief]", err);
-    if (err instanceof GeminiApiError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
+    console.error("TRCKR AI upstream error (daily-brief):", err);
     return NextResponse.json(
-      { error: "Could not generate Daily Brief right now." },
-      { status: 502 },
+      buildLocalDailyBrief({
+        taskCount: todosRes.data?.length ?? 0,
+        habitCount: pendingHabitsRaw.length,
+        topTaskTitle: topTaskRow?.title ?? null,
+        topHabitName: pendingHabitsRaw[0]?.name ?? null,
+        water,
+        waterTarget,
+      }),
     );
   }
 }

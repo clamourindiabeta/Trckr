@@ -62,7 +62,7 @@ export async function POST(request: Request) {
 
     if (bullets.length === 0) {
       return NextResponse.json(
-        { error: "Gemini returned no summary bullets." },
+        { error: "TRCKR AI returned no summary bullets." },
         { status: 502 },
       );
     }

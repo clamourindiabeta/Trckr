@@ -3,14 +3,24 @@
 
 export const DEFAULT_GEMINI_MODELS = [
   "gemini-3.8-flash",
-  "gemini-2.5-flash",
+  "gemini-3.8-flash-lite",
 ] as const;
 
+export const BUSY_GEMINI_MESSAGE =
+  "TRCKR AI is briefly busy. Please try again in a moment.";
+
+const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504, 513]);
+const RETRY_DELAYS_MS = [700, 1600] as const;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export const INVALID_GEMINI_KEY_MESSAGE =
-  "Invalid GEMINI_API_KEY — check .env.local and restart dev server.";
+  "TRCKR AI is not configured properly. Please check your server key.";
 
 export const MISSING_GEMINI_KEY_MESSAGE =
-  "GEMINI_API_KEY is not configured on the server. Add it to .env.local and restart the dev server.";
+  "TRCKR AI is not configured on the server yet.";
 
 export class GeminiApiError extends Error {
   status: number;
@@ -57,7 +67,7 @@ export function parseJsonFromModelText<T>(raw: string): T {
     .trim();
 
   if (!cleaned) {
-    throw new GeminiApiError("Gemini returned an empty response.", 502);
+    throw new GeminiApiError("TRCKR AI returned an empty response.", 502);
   }
 
   try {
@@ -86,7 +96,7 @@ export function parseJsonFromModelText<T>(raw: string): T {
     }
 
     throw new GeminiApiError(
-      "Could not parse structured JSON from Gemini response.",
+      "Could not parse structured data from TRCKR AI.",
       502,
     );
   }
@@ -105,35 +115,22 @@ function parseProviderErrorMessage(bodyText: string): string {
   }
 }
 
-function buildFriendlyGeminiError(status: number, detail: string): GeminiApiError {
-  if (
-    status === 401 ||
-    (status === 400 && /api[_ ]?key/i.test(detail)) ||
-    status === 403
-  ) {
-    return new GeminiApiError(
-      detail ? `${INVALID_GEMINI_KEY_MESSAGE} (${detail})` : INVALID_GEMINI_KEY_MESSAGE,
-      401,
-    );
+function buildFriendlyGeminiError(status: number, _detail: string): GeminiApiError {
+  void _detail;
+  if (status === 401 || status === 403) {
+    return new GeminiApiError(INVALID_GEMINI_KEY_MESSAGE, 401);
   }
-  if (status === 429) {
-    return new GeminiApiError(
-      detail
-        ? `Gemini rate limit exceeded (429): ${detail}`
-        : "Gemini rate limit exceeded (429). Please wait a moment and try again.",
-      429,
-    );
+  if (TRANSIENT_STATUSES.has(status)) {
+    return new GeminiApiError(BUSY_GEMINI_MESSAGE, status === 429 ? 429 : 503);
   }
   if (status === 404) {
     return new GeminiApiError(
-      detail
-        ? `Gemini model not found (404): ${detail}`
-        : "Configured Gemini model was not found (404).",
+      "TRCKR AI model is currently unavailable. Please try again shortly.",
       502,
     );
   }
   return new GeminiApiError(
-    detail ? `Gemini request failed (${status}): ${detail}` : `Gemini request failed (${status}).`,
+    "TRCKR AI could not complete that request. Please try again.",
     status >= 400 && status < 500 ? status : 502,
   );
 }
@@ -158,63 +155,118 @@ async function callGeminiParts(
   for (let i = 0; i < models.length; i += 1) {
     const model = models[i]!;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const maxAttempts = RETRY_DELAYS_MS.length + 1;
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: {
-          temperature: opts.temperature ?? (opts.jsonMode ? 0.1 : 0.4),
-          ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
-          ...(opts.jsonMode ? { responseMimeType: "application/json" } : {}),
-        },
-      }),
-    });
-
-    if (!res.ok) {
-      const detail = parseProviderErrorMessage(await res.text());
-      lastStatus = res.status;
-      lastDetail = detail;
-
-      const isModelUnavailable =
-        res.status === 404 ||
-        (res.status === 400 && /not found|not supported|unknown model/i.test(detail));
-
-      if (isModelUnavailable && i < models.length - 1) {
-        console.warn(`[gemini] model "${model}" unavailable (${res.status}); trying fallback.`);
-        continue;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      let res: Response;
+      try {
+        res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: {
+              temperature: opts.temperature ?? (opts.jsonMode ? 0.1 : 0.4),
+              ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
+              ...(opts.jsonMode ? { responseMimeType: "application/json" } : {}),
+            },
+          }),
+        });
+      } catch (networkErr) {
+        console.error(
+          "TRCKR AI upstream error:",
+          model,
+          "network",
+          networkErr instanceof Error ? networkErr.message : String(networkErr),
+        );
+        lastStatus = 503;
+        lastDetail = networkErr instanceof Error ? networkErr.message : "Network error";
+        if (attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+        if (i < models.length - 1) {
+          break;
+        }
+        throw new GeminiApiError(BUSY_GEMINI_MESSAGE, 503);
       }
 
-      throw buildFriendlyGeminiError(res.status, detail);
+      if (!res.ok) {
+        const rawBody = await res.text();
+        const detail = parseProviderErrorMessage(rawBody);
+        lastStatus = res.status;
+        lastDetail = detail;
+
+        console.error(
+          "TRCKR AI upstream error:",
+          model,
+          res.status,
+          res.statusText,
+          `attempt ${attempt + 1}/${maxAttempts}`,
+          rawBody.slice(0, 1000),
+        );
+
+        // Retry transient capacity/rate-limit spikes with exponential backoff (700ms, 1600ms).
+        if (TRANSIENT_STATUSES.has(res.status) && attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+
+        const isModelUnavailable =
+          res.status === 404 ||
+          (res.status === 400 && /not found|not supported|unknown model/i.test(detail));
+
+        // On persistent 503/429 or unavailable model, automatically try secondary fallback model.
+        if (
+          (isModelUnavailable || TRANSIENT_STATUSES.has(res.status)) &&
+          i < models.length - 1
+        ) {
+          console.warn(
+            `TRCKR AI: falling back from "${model}" (${res.status}) to "${models[i + 1]}".`,
+          );
+          break;
+        }
+
+        if (res.status === 400 && /api[_ ]?key/i.test(detail)) {
+          throw new GeminiApiError(INVALID_GEMINI_KEY_MESSAGE, 401);
+        }
+
+        throw buildFriendlyGeminiError(res.status, detail);
+      }
+
+      const json = (await res.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+          finishReason?: string;
+        }>;
+        promptFeedback?: { blockReason?: string };
+      };
+
+      if (json.promptFeedback?.blockReason) {
+        console.error(
+          "TRCKR AI upstream blocked:",
+          model,
+          json.promptFeedback.blockReason,
+        );
+        throw new GeminiApiError(
+          "TRCKR AI blocked this request for safety reasons.",
+          422,
+        );
+      }
+
+      const text = (json.candidates?.[0]?.content?.parts ?? [])
+        .map((p) => p.text ?? "")
+        .join("")
+        .trim();
+
+      if (!text) {
+        const reason = json.candidates?.[0]?.finishReason ?? "empty response";
+        console.error("TRCKR AI upstream empty:", model, reason);
+        throw new GeminiApiError("TRCKR AI returned an empty response.", 502);
+      }
+
+      return { text, model };
     }
-
-    const json = (await res.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-        finishReason?: string;
-      }>;
-      promptFeedback?: { blockReason?: string };
-    };
-
-    if (json.promptFeedback?.blockReason) {
-      throw new GeminiApiError(
-        `Gemini blocked the request (${json.promptFeedback.blockReason}).`,
-        422,
-      );
-    }
-
-    const text = (json.candidates?.[0]?.content?.parts ?? [])
-      .map((p) => p.text ?? "")
-      .join("")
-      .trim();
-
-    if (!text) {
-      const reason = json.candidates?.[0]?.finishReason ?? "empty response";
-      throw new GeminiApiError(`Gemini returned no content (${reason}).`, 502);
-    }
-
-    return { text, model };
   }
 
   throw buildFriendlyGeminiError(lastStatus, lastDetail);
