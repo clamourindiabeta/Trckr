@@ -25,6 +25,21 @@ coverage/
 supabase/.temp/
 supabase/.branches/
 
+# Capacitor / Android local build artifacts
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/captures/
+android/.idea/
+android/app/src/main/assets/public/
+android/app/src/main/res/xml/config.xml
+android/capacitor-cordova-android-plugins/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+
 # Debug logs
 npm-debug.log*
 yarn-debug.log*
