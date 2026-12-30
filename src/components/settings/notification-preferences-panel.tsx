@@ -645,7 +645,13 @@ export function NotificationPreferencesPanel({
           label="Daily motivation (2–3×/day)"
           description="Crisp, non-cheesy focus prompts matched to morning, afternoon, and evening."
           checked={motivationEnabled}
-          onChange={onMotivationEnabledChange}
+          onChange={(next) => {
+            onMotivationEnabledChange(next);
+            if (next && !connected && !subBusy) {
+              // Automatically request browser permission & register /sw.js Web Push subscription.
+              void handleEnableDevice();
+            }
+          }}
           disabled={disabled}
         />
 
@@ -697,12 +703,44 @@ export function NotificationPreferencesPanel({
                     type="time"
                     label={label}
                     value={motivationTimes[idx] ?? (idx === 0 ? "09:00" : idx === 1 ? "14:30" : "20:00")}
-                    onChange={(e) => updateMotivationTime(idx, e.target.value)}
+                    onChange={(e) => {
+                      updateMotivationTime(idx, e.target.value);
+                      if (!connected && !subBusy) {
+                        void handleEnableDevice();
+                      }
+                    }}
                     disabled={disabled}
                   />
                 );
               })}
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <p className="text-[11px] text-muted">
+                {connected
+                  ? "Subscribed on this device — delivers even with the tab closed."
+                  : "Allow notifications to receive alerts when Aura is closed."}
+              </p>
+              <button
+                type="button"
+                disabled={testBusy || subBusy || disabled}
+                onClick={async () => {
+                  if (!connected && !isNativeApp) {
+                    await handleEnableDevice();
+                  }
+                  await handleSendTestPush();
+                }}
+                className="inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-[var(--divider)] bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-[var(--paper)] disabled:opacity-50 cursor-pointer"
+              >
+                {testBusy ? "Sending…" : "Send Test Notification"}
+              </button>
+            </div>
+            {subNotice ? (
+              <p className="text-[11px] font-medium text-danger">{subNotice}</p>
+            ) : null}
+            {subSuccess ? (
+              <p className="text-[11px] font-medium text-success">{subSuccess}</p>
+            ) : null}
           </div>
         ) : null}
       </div>

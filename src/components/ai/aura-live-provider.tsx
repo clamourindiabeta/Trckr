@@ -12,6 +12,7 @@ import {
 } from "react";
 import { AuraLiveCallOverlay } from "@/components/ai/aura-live-call-overlay";
 import { ToastViewport } from "@/components/ui/toast";
+import { useAuraWakeWord } from "@/hooks/use-aura-wake-word";
 import { useToast } from "@/hooks/use-toast";
 import {
   useGeminiLiveVoice,
@@ -22,12 +23,17 @@ import {
 import {
   AURA_WAKE_PHRASE_EVENT,
   AURA_WAKE_PHRASE_KEY,
-  isSecureMicContext,
-  matchWakePhrase,
-  readAuraLiveEnabled,
-  readWakePhraseEnabled,
   setWakePhraseEnabled as persistWakePhraseEnabled,
 } from "@/lib/microphone";
+import {
+  DEFAULT_VOICE_SETTINGS,
+  normalizeVoiceSettings,
+  readVoiceSettingsLocal,
+  VOICE_SETTINGS_EVENT,
+  VOICE_SETTINGS_STORAGE_KEY,
+  writeVoiceSettingsLocal,
+  type AuraVoiceSettings,
+} from "@/lib/voice-settings";
 import { cn } from "@/lib/utils/cn";
 
 export interface AuraLiveContextValue {
@@ -54,31 +60,6 @@ export interface AuraLiveContextValue {
 }
 
 const AuraLiveContext = createContext<AuraLiveContextValue | null>(null);
-
-interface SpeechRecognitionAlternativeLike {
-  transcript?: string;
-}
-
-interface SpeechRecognitionResultLike {
-  0?: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((e: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
 
 function playWakeChime(): void {
   if (typeof window === "undefined") return;
@@ -107,15 +88,18 @@ function playWakeChime(): void {
   }
 }
 
-export function AuraLiveProvider({ children }: { children: ReactNode }) {
+export function AuraLiveProvider({
+  children,
+  ownerName,
+}: {
+  children: ReactNode;
+  ownerName?: string | null;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const { toasts, show, dismiss } = useToast();
   const [overlayExpanded, setOverlayExpanded] = useState(false);
-  const [wakePhraseEnabled, setWakePhraseState] = useState(false);
-  const wakeRecRef = useRef<SpeechRecognitionLike | null>(null);
-  const wakeActiveRef = useRef(false);
-  const callTriggerLockRef = useRef(false);
+  const [voiceSettings, setVoiceSettings] = useState<AuraVoiceSettings>(DEFAULT_VOICE_SETTINGS);
 
   const endCallRef = useRef<() => void>(() => undefined);
 
@@ -165,27 +149,44 @@ export function AuraLiveProvider({ children }: { children: ReactNode }) {
   }, [endCallAndCollapse]);
 
   const setWakePhraseEnabled = useCallback((next: boolean) => {
-    setWakePhraseState(next);
+    setVoiceSettings((prev) => {
+      const updated = normalizeVoiceSettings({ ...prev, wakeEnabled: next });
+      writeVoiceSettingsLocal(updated);
+      return updated;
+    });
     persistWakePhraseEnabled(next);
   }, []);
 
-  // Hydrate wake-phrase toggle & keep synced across Settings / tabs.
+  // Hydrate full voice & wake-word settings from localStorage & sync across Settings / tabs.
   useEffect(() => {
-    const sync = () => setWakePhraseState(readWakePhraseEnabled());
+    const sync = () => setVoiceSettings(readVoiceSettingsLocal());
     const initTimer = window.setTimeout(sync, 0);
-    const onCustom = (e: Event) => {
-      setWakePhraseState(Boolean((e as CustomEvent<boolean>).detail));
+    const onVoiceSettings = (e: Event) => {
+      const detail = (e as CustomEvent<AuraVoiceSettings>).detail;
+      setVoiceSettings(normalizeVoiceSettings(detail));
+    };
+    const onLegacyWake = (e: Event) => {
+      const enabled = Boolean((e as CustomEvent<boolean>).detail);
+      setVoiceSettings((prev) => ({ ...prev, wakeEnabled: enabled }));
     };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === AURA_WAKE_PHRASE_KEY) {
-        setWakePhraseState(e.newValue === "true");
+      if (e.key === VOICE_SETTINGS_STORAGE_KEY && e.newValue) {
+        try {
+          setVoiceSettings(normalizeVoiceSettings(JSON.parse(e.newValue)));
+        } catch {
+          // Ignore malformed value.
+        }
+      } else if (e.key === AURA_WAKE_PHRASE_KEY) {
+        setVoiceSettings((prev) => ({ ...prev, wakeEnabled: e.newValue === "true" }));
       }
     };
-    window.addEventListener(AURA_WAKE_PHRASE_EVENT, onCustom);
+    window.addEventListener(VOICE_SETTINGS_EVENT, onVoiceSettings);
+    window.addEventListener(AURA_WAKE_PHRASE_EVENT, onLegacyWake);
     window.addEventListener("storage", onStorage);
     return () => {
       window.clearTimeout(initTimer);
-      window.removeEventListener(AURA_WAKE_PHRASE_EVENT, onCustom);
+      window.removeEventListener(VOICE_SETTINGS_EVENT, onVoiceSettings);
+      window.removeEventListener(AURA_WAKE_PHRASE_EVENT, onLegacyWake);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
@@ -193,105 +194,23 @@ export function AuraLiveProvider({ children }: { children: ReactNode }) {
   // Auto-pause wake-word listener while a live call is open; resume cleanly once the call ends.
   const isCallActive = liveVoice.open || liveVoice.state !== "idle";
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (!wakePhraseEnabled || isCallActive || !readAuraLiveEnabled() || !isSecureMicContext()) {
-      if (wakeRecRef.current) {
-        try {
-          wakeRecRef.current.onend = null;
-          wakeRecRef.current.abort();
-        } catch {
-          // Ignore stop errors.
-        }
-        wakeRecRef.current = null;
-      }
-      wakeActiveRef.current = false;
-      return;
-    }
+  useAuraWakeWord({
+    settings: voiceSettings,
+    ownerName,
+    paused: isCallActive,
+    onWakeMatch: () => {
+      playWakeChime();
+      show({ message: "Aura Live listening…", tone: "neutral" });
+      void startCallWithOverlay(undefined, undefined, {
+        greetingText: "Hey, I'm listening!",
+      });
+    },
+    onWakeRejected: (rejectionLine) => {
+      show({ message: rejectionLine, tone: "error", durationMs: 4200 });
+    },
+  });
 
-    const SpeechRecCtor = (
-      window as unknown as {
-        SpeechRecognition?: new () => SpeechRecognitionLike;
-        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-      }
-    ).SpeechRecognition ||
-      (
-        window as unknown as {
-          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-        }
-      ).webkitSpeechRecognition;
-
-    if (!SpeechRecCtor) return;
-
-    let cancelled = false;
-    callTriggerLockRef.current = false;
-
-    const startListener = () => {
-      if (cancelled || wakeActiveRef.current) return;
-      try {
-        const rec = new SpeechRecCtor();
-        rec.continuous = true;
-        rec.interimResults = true;
-        rec.lang = "en-IN";
-        rec.onresult = (event) => {
-          if (cancelled || callTriggerLockRef.current) return;
-          for (let i = event.resultIndex; i < event.results.length; i += 1) {
-            const phrase = event.results[i]?.[0]?.transcript ?? "";
-            if (matchWakePhrase(phrase)) {
-              callTriggerLockRef.current = true;
-              try {
-                rec.onend = null;
-                rec.abort();
-              } catch {
-                // Ignore.
-              }
-              wakeRecRef.current = null;
-              wakeActiveRef.current = false;
-              playWakeChime();
-              show({ message: "Aura Live listening…", tone: "neutral" });
-              void startCallWithOverlay(undefined, undefined, {
-                greetingText: "Hey, I'm listening!",
-              });
-              return;
-            }
-          }
-        };
-        rec.onerror = (ev) => {
-          if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-            cancelled = true;
-            wakeActiveRef.current = false;
-          }
-        };
-        rec.onend = () => {
-          wakeActiveRef.current = false;
-          if (!cancelled && !callTriggerLockRef.current) {
-            window.setTimeout(startListener, 350);
-          }
-        };
-        wakeRecRef.current = rec;
-        wakeActiveRef.current = true;
-        rec.start();
-      } catch {
-        wakeActiveRef.current = false;
-      }
-    };
-
-    startListener();
-
-    return () => {
-      cancelled = true;
-      wakeActiveRef.current = false;
-      if (wakeRecRef.current) {
-        try {
-          wakeRecRef.current.onend = null;
-          wakeRecRef.current.abort();
-        } catch {
-          // Ignore.
-        }
-        wakeRecRef.current = null;
-      }
-    };
-  }, [wakePhraseEnabled, isCallActive, show, startCallWithOverlay]);
+  const wakePhraseEnabled = voiceSettings.wakeEnabled;
 
   const showMiniPill =
     liveVoice.open &&

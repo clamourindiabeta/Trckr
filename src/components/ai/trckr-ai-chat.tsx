@@ -1228,9 +1228,17 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
 
   const applyRootTheme = (nextTheme: AuraChatTheme) => {
     if (typeof document === "undefined") return;
-    document.documentElement.setAttribute("data-theme", nextTheme);
-    document.documentElement.classList.toggle("dark", nextTheme === "dark");
-    document.documentElement.style.backgroundColor = nextTheme === "dark" ? "#0F1115" : "";
+    const root = document.documentElement;
+    // Temporarily disable all transitions for 1 frame so theme switching is instantaneous on mobile/WebView.
+    root.classList.add("theme-switching");
+    root.setAttribute("data-theme", nextTheme);
+    root.classList.toggle("dark", nextTheme === "dark");
+    root.style.backgroundColor = nextTheme === "dark" ? "#0F1115" : "";
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
+    });
   };
 
   const handleToggleChatTheme = () => {
@@ -3299,11 +3307,17 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
           </button>
 
           {modelMenuOpen ? (
-            <div
-              role="menu"
-              aria-label="Choose model"
-              className="aura-popover-in absolute bottom-full right-0 z-50 mb-3 w-64 origin-bottom-right rounded-2xl border border-neutral-700/80 bg-[#1c1c1c]/95 p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-md"
-            >
+            <>
+              <div
+                aria-hidden="true"
+                onClick={() => setModelMenuOpen(false)}
+                className="fixed inset-0 z-40 bg-black/30 md:hidden"
+              />
+              <div
+                role="menu"
+                aria-label="Choose model"
+                className="aura-popover-in fixed inset-x-3 bottom-24 z-50 max-h-[60vh] overflow-y-auto rounded-2xl border border-neutral-700/80 bg-[#1c1c1c] p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.45)] md:absolute md:inset-x-auto md:bottom-full md:right-0 md:mb-3 md:max-h-none md:w-64 md:origin-bottom-right md:overflow-visible md:bg-[#1c1c1c]/95 md:backdrop-blur-md"
+              >
               {AURA_AGENT_OPTIONS.map((opt) => {
                 const active = opt.id === selectedAgent;
                 return (
@@ -3342,7 +3356,8 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                   </button>
                 );
               })}
-            </div>
+              </div>
+            </>
           ) : null}
         </div>
 
@@ -3692,21 +3707,21 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
       onDrop={handleShellDrop}
       style={activeArtifact ? { paddingRight: `min(${panelWidthPx}px, 75vw)` } : undefined}
       className={cn(
-        "relative flex h-[100dvh] w-full flex-col overflow-hidden transition-[padding-right,background-color] duration-200 max-md:!pr-0",
+        "relative flex h-[100dvh] w-full flex-col overflow-hidden md:transition-[padding-right] md:duration-200 max-md:!pr-0",
         isDark ? "bg-[#0F1115] text-zinc-100" : "",
       )}
     >
-      {/* Floating rounded header matching the left sidebar's exact geometry & top margin */}
+      {/* Compact hugging pill on mobile (Auto + History + Theme + Incognito); floating rounded bar on desktop */}
       <header
         className={cn(
-          "relative z-20 mx-4 mt-[max(1rem,env(safe-area-inset-top))] flex h-12 shrink-0 items-center justify-between gap-2 rounded-2xl border px-4 backdrop-blur-md transition-colors duration-200 tablet:mt-4",
+          "relative z-20 ml-auto mr-3 mt-[max(0.75rem,env(safe-area-inset-top))] flex w-fit shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 md:mx-4 md:mt-4 md:h-12 md:w-auto md:justify-between md:gap-2 md:rounded-2xl md:px-4 md:py-0 md:backdrop-blur-md",
           isDark
-            ? "border-white/10 bg-[#1B1F27]/85 text-zinc-100 shadow-[0_4px_20px_rgba(0,0,0,0.35)]"
-            : "border-black/[0.06] bg-white/80 text-ink shadow-[0_2px_12px_rgba(0,0,0,0.04)]",
+            ? "border-white/10 bg-[#1B1F27]/95 text-zinc-100 shadow-[0_4px_20px_rgba(0,0,0,0.35)] md:bg-[#1B1F27]/85"
+            : "border-black/[0.06] bg-white/95 text-ink shadow-[0_2px_12px_rgba(0,0,0,0.06)] md:bg-white/80 md:shadow-[0_2px_12px_rgba(0,0,0,0.04)]",
         )}
       >
-        {/* Left: conversation title (truncate smoothly) + "..." menu button on active chat */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        {/* Left: conversation title + menu on desktop only (mobile pill hugs its 4 controls tightly) */}
+        <div className="hidden min-w-0 flex-1 items-center gap-1.5 md:flex">
           {messages.length > 0 ? (
             renamingTitle ? (
               <form
@@ -3902,7 +3917,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
             title={ui.history}
             aria-label={ui.history}
             className={cn(
-              "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition cursor-pointer",
+              "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full cursor-pointer",
               isDark ? "text-zinc-300 hover:bg-white/[0.08] hover:text-white" : "text-neutral-600 hover:bg-black/[0.05] hover:text-ink",
             )}
           >
@@ -3938,8 +3953,10 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
             aria-label={isDark ? "Switch AI Chat to light mode" : "Switch AI Chat to dark mode"}
             title={isDark ? "Light mode" : "Dark mode"}
             className={cn(
-              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition cursor-pointer",
-              isDark ? "text-amber-300 hover:bg-white/[0.08]" : "text-neutral-600 hover:bg-black/[0.05] hover:text-ink",
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full cursor-pointer",
+              isDark
+                ? "text-amber-300 hover:bg-white/[0.08]"
+                : "text-neutral-600 hover:bg-black/[0.05] hover:text-ink",
             )}
           >
             {isDark ? (
@@ -3961,8 +3978,10 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
             title="Incognito chat"
             aria-label="Incognito chat"
             className={cn(
-              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition cursor-pointer",
-              isDark ? "text-zinc-300 hover:bg-white/[0.08] hover:text-white" : "text-neutral-600 hover:bg-black/[0.05] hover:text-ink",
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full cursor-pointer",
+              isDark
+                ? "text-zinc-300 hover:bg-white/[0.08] hover:text-white"
+                : "text-neutral-600 hover:bg-black/[0.05] hover:text-ink",
             )}
           >
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="h-[17px] w-[17px]">
@@ -4030,9 +4049,9 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
         ref={chatScrollRef}
         aria-label="Aura conversation"
         className={cn(
-          "relative z-10 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pt-3 transition-colors sm:px-6 [-webkit-overflow-scrolling:touch]",
+          "relative z-10 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-3 sm:px-6 [-webkit-overflow-scrolling:touch]",
           messages.length === 0
-            ? "flex flex-col items-center justify-center pb-44 md:pb-[calc(26vh+140px)]"
+            ? "flex flex-col items-center justify-center pb-56 md:pb-[calc(26vh+140px)]"
             : "pb-[calc(9.5rem+env(safe-area-inset-bottom))] tablet:pb-36",
         )}
       >
@@ -4045,18 +4064,18 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
           )}
         >
           {messages.length === 0 ? (
-            <div className="mb-6 flex items-center justify-center gap-3 text-center">
+            <div className="mb-4 flex flex-col items-center justify-center gap-3 text-center md:mb-6 md:flex-row">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/icon.png"
                 alt="Aura"
-                width={34}
-                height={34}
-                className="h-8 w-8 shrink-0 object-contain drop-shadow-[0_4px_12px_rgba(124,58,237,0.2)]"
+                width={42}
+                height={42}
+                className="h-11 w-11 shrink-0 object-contain drop-shadow-[0_4px_12px_rgba(124,58,237,0.22)] md:h-8 md:w-8"
               />
               <h1
                 className={cn(
-                  "font-heading text-[1.85rem] font-normal leading-tight tracking-tight sm:text-[2.35rem]",
+                  "font-heading text-[1.75rem] font-normal leading-tight tracking-tight sm:text-[2.15rem] md:text-[2.35rem]",
                   isDark ? "text-[#F3F4F6]" : "text-ink",
                 )}
               >
@@ -4824,7 +4843,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
             data-aura-composer=""
             onSubmit={handleSubmit}
             className={cn(
-              "pointer-events-auto relative mx-auto flex w-full border transition-all duration-200 ease-out",
+              "pointer-events-auto relative mx-auto flex w-full border transition-all duration-200 ease-out max-md:order-2 md:order-1",
               isDark
                 ? "bg-[#212121] text-zinc-100 shadow-[0_6px_28px_rgba(0,0,0,0.42)] focus-within:border-white/25"
                 : "bg-white shadow-[0_2px_6px_rgba(0,0,0,0.04),0_12px_32px_rgba(0,0,0,0.06)] focus-within:border-[var(--accent-primary)]/45 focus-within:shadow-[0_4px_10px_rgba(0,0,0,0.05),0_16px_38px_rgba(0,0,0,0.09)]",
@@ -5160,16 +5179,22 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                         </button>
 
                         {modelMenuOpen ? (
-                          <div
-                            role="menu"
-                            aria-label="Choose model"
-                            className={cn(
-                              "aura-popover-in absolute bottom-full right-0 z-50 mb-3 w-64 origin-bottom-right rounded-2xl border p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.22)] backdrop-blur-md",
-                              isDark
-                                ? "border-white/10 bg-[#212121]/95"
-                                : "border-black/[0.06] bg-white/95",
-                            )}
-                          >
+                          <>
+                            <div
+                              aria-hidden="true"
+                              onClick={() => setModelMenuOpen(false)}
+                              className="fixed inset-0 z-40 bg-black/30 md:hidden"
+                            />
+                            <div
+                              role="menu"
+                              aria-label="Choose model"
+                              className={cn(
+                                "aura-popover-in fixed inset-x-3 bottom-24 z-50 max-h-[60vh] overflow-y-auto rounded-2xl border p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.28)] md:absolute md:inset-x-auto md:bottom-full md:right-0 md:mb-3 md:max-h-none md:w-64 md:origin-bottom-right md:overflow-visible md:backdrop-blur-md",
+                                isDark
+                                  ? "border-white/10 bg-[#1B1F27] md:bg-[#212121]/95"
+                                  : "border-black/[0.08] bg-white md:bg-white/95",
+                              )}
+                            >
                             {AURA_AGENT_OPTIONS.map((opt) => {
                               const active = opt.id === selectedAgent;
                               return (
@@ -5227,7 +5252,8 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                                 </button>
                               );
                             })}
-                          </div>
+                            </div>
+                          </>
                         ) : null}
                       </div>
 
@@ -5353,7 +5379,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
             })()}
           </form>
           {messages.length === 0 ? (
-            <div className="pointer-events-auto mt-2 flex flex-wrap justify-center gap-2">
+            <div className="pointer-events-auto max-md:order-1 max-md:mb-1.5 max-md:grid max-md:w-full max-md:max-w-[330px] max-md:grid-cols-2 max-md:gap-2 md:order-2 md:mt-2 md:flex md:flex-wrap md:justify-center md:gap-2">
               <button
                 type="button"
                 aria-pressed={pdfMode}
@@ -5481,7 +5507,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
 
           <p
             className={cn(
-              "pointer-events-auto w-full px-2 text-center text-[11px] font-medium",
+              "pointer-events-auto order-3 w-full px-2 text-center text-[11px] font-medium",
               isDark ? "text-zinc-500" : "text-neutral-400",
             )}
           >
@@ -5543,7 +5569,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
           <aside
             onClick={(e) => e.stopPropagation()}
             className={cn(
-              "flex h-full w-full max-w-[340px] flex-col border-l shadow-2xl backdrop-blur-xl",
+              "flex h-full w-full max-w-[340px] flex-col border-l shadow-2xl md:backdrop-blur-xl",
               isDark
                 ? "border-white/10 bg-[#13161C]/98 text-[#E5E7EB]"
                 : "border-[var(--divider)] bg-white/98",

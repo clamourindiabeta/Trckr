@@ -15,6 +15,12 @@ import {
   MIC_INSECURE_CONTEXT_MESSAGE,
   readAuraLiveEnabled,
 } from "@/lib/microphone";
+import {
+  isValidGeminiLiveVoice,
+  readVoiceSettingsLocal,
+  speakWithSelectedVoice,
+  type GeminiLiveVoiceName,
+} from "@/lib/voice-settings";
 
 declare global {
   interface Window {
@@ -71,6 +77,7 @@ interface LiveTokenResponse {
   token: string;
   wsUrl: string;
   model: string;
+  voiceName?: string;
   systemInstruction?: string;
   error?: string;
 }
@@ -567,34 +574,24 @@ export function useGeminiLiveVoice(hookOptions: UseGeminiLiveVoiceOptions = {}) 
 
   const speakFallbackText = useCallback(
     (text: string) => {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      const clean = text.trim();
-      if (!clean) return;
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(clean);
-        try {
-          const lang = window.localStorage.getItem("aura-chat-lang");
-          utter.lang = lang === "hi" ? "hi-IN" : lang === "hinglish" ? "en-IN" : "en-US";
-        } catch {
-          utter.lang = "en-US";
-        }
-        setLiveState("speaking");
-        utter.onend = () => {
+      const activeVoice = readVoiceSettingsLocal().voiceName;
+      setLiveState("speaking");
+      const started = speakWithSelectedVoice(text, activeVoice, {
+        onEnd: () => {
           if (
             stateRef.current === "speaking" &&
             wsRef.current?.readyState === WebSocket.OPEN
           ) {
             setLiveState("listening");
           }
-        };
-        utter.onerror = () => {
+        },
+        onError: () => {
           if (stateRef.current === "speaking") {
             setLiveState("listening");
           }
-        };
-        window.speechSynthesis.speak(utter);
-      } catch {
+        },
+      });
+      if (!started) {
         setLiveState("listening");
       }
     },
@@ -789,8 +786,11 @@ export function useGeminiLiveVoice(hookOptions: UseGeminiLiveVoiceOptions = {}) 
         await outputCtx.resume().catch(() => undefined);
       }
 
+      const preferredVoice: GeminiLiveVoiceName = readVoiceSettingsLocal().voiceName;
       const tokenRes = await fetch("/api/ai/live-token", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voiceName: preferredVoice }),
         signal: abortController.signal,
       });
 
@@ -803,6 +803,9 @@ export function useGeminiLiveVoice(hookOptions: UseGeminiLiveVoiceOptions = {}) 
             "Live Voice is temporarily unavailable. Try the Push-to-Talk mic instead.",
         );
       }
+      const activeVoiceName: GeminiLiveVoiceName = isValidGeminiLiveVoice(tokenJson.voiceName)
+        ? tokenJson.voiceName
+        : preferredVoice;
 
       const ws = new WebSocket(tokenJson.wsUrl);
       wsRef.current = ws;
@@ -856,7 +859,7 @@ export function useGeminiLiveVoice(hookOptions: UseGeminiLiveVoiceOptions = {}) 
                 speechConfig: {
                   voiceConfig: {
                     prebuiltVoiceConfig: {
-                      voiceName: "Aoede",
+                      voiceName: activeVoiceName,
                     },
                   },
                 },

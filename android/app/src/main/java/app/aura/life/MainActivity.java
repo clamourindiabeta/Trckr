@@ -3,6 +3,7 @@ package app.aura.life;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,8 +21,10 @@ import java.util.Arrays;
 
 public class MainActivity extends BridgeActivity {
 
-    private static final int REQ_RECORD_AUDIO = 4102;
-    private PermissionRequest pendingAudioPermissionRequest = null;
+    private static final int REQUEST_AUDIO_PERMISSION_CODE = 101;
+    private static final String PREFS_NAME = "aura_permissions_prefs";
+    private static final String KEY_MIC_PROMPTED = "mic_permission_prompted";
+    private PermissionRequest pendingPermissionRequest = null;
     private boolean webChromeInstalled = false;
 
     @SuppressLint("JavascriptInterface")
@@ -29,6 +32,22 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+
+        if (
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED
+        ) {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_MIC_PROMPTED, true)
+                .apply();
+            ActivityCompat.requestPermissions(
+                this,
+                new String[] { Manifest.permission.RECORD_AUDIO },
+                REQUEST_AUDIO_PERMISSION_CODE
+            );
+        }
+
         installAuraWebChromeAndBridge();
     }
 
@@ -36,6 +55,40 @@ public class MainActivity extends BridgeActivity {
     public void onStart() {
         super.onStart();
         installAuraWebChromeAndBridge();
+    }
+
+    private boolean hasRecordAudioPermission() {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean sameOrigin(Uri a, Uri b) {
+        if (a == null || b == null) return false;
+        String schemeA = a.getScheme();
+        String schemeB = b.getScheme();
+        String hostA = a.getHost();
+        String hostB = b.getHost();
+        if (schemeA == null || schemeB == null || hostA == null || hostB == null) {
+            return false;
+        }
+        return schemeA.equalsIgnoreCase(schemeB)
+            && hostA.equalsIgnoreCase(hostB)
+            && a.getPort() == b.getPort();
+    }
+
+    private boolean isAllowedMicOrigin(Uri origin) {
+        if (origin == null || getBridge() == null) return false;
+        String serverUrl = getBridge().getServerUrl();
+        if (serverUrl != null && !serverUrl.isEmpty()) {
+            if (sameOrigin(origin, Uri.parse(serverUrl))) return true;
+        }
+        String localUrl = getBridge().getLocalUrl();
+        if (localUrl != null && !localUrl.isEmpty()) {
+            if (sameOrigin(origin, Uri.parse(localUrl))) return true;
+        }
+        return false;
     }
 
     private void installAuraWebChromeAndBridge() {
@@ -52,26 +105,29 @@ public class MainActivity extends BridgeActivity {
                     .contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
 
                 if (wantsAudio) {
-                    if (!getBridge().isTrustedOrigin(request.getOrigin())) {
-                        request.deny();
+                    if (!isAllowedMicOrigin(request.getOrigin())) {
+                        runOnUiThread(request::deny);
                         return;
                     }
-                    if (
-                        ContextCompat.checkSelfPermission(
-                            MainActivity.this,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                    ) {
-                        runOnUiThread(() -> request.grant(request.getResources()));
+                    final String[] audioOnly = new String[] {
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                    };
+                    if (hasRecordAudioPermission()) {
+                        runOnUiThread(() -> request.grant(audioOnly));
                     } else {
-                        if (pendingAudioPermissionRequest != null) {
-                            pendingAudioPermissionRequest.deny();
+                        if (pendingPermissionRequest != null) {
+                            final PermissionRequest previous = pendingPermissionRequest;
+                            runOnUiThread(previous::deny);
                         }
-                        pendingAudioPermissionRequest = request;
+                        pendingPermissionRequest = request;
+                        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(KEY_MIC_PROMPTED, true)
+                            .apply();
                         ActivityCompat.requestPermissions(
                             MainActivity.this,
                             new String[] { Manifest.permission.RECORD_AUDIO },
-                            REQ_RECORD_AUDIO
+                            REQUEST_AUDIO_PERMISSION_CODE
                         );
                     }
                     return;
@@ -89,14 +145,17 @@ public class MainActivity extends BridgeActivity {
         @NonNull int[] grantResults
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_RECORD_AUDIO && pendingAudioPermissionRequest != null) {
-            PermissionRequest req = pendingAudioPermissionRequest;
-            pendingAudioPermissionRequest = null;
-            boolean granted =
+        if (requestCode == REQUEST_AUDIO_PERMISSION_CODE && pendingPermissionRequest != null) {
+            final PermissionRequest req = pendingPermissionRequest;
+            pendingPermissionRequest = null;
+            final boolean granted =
                 grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            final String[] audioOnly = new String[] {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE
+            };
             runOnUiThread(() -> {
                 if (granted) {
-                    req.grant(req.getResources());
+                    req.grant(audioOnly);
                 } else {
                     req.deny();
                 }
@@ -118,12 +177,9 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public String checkMicPermission() {
-            boolean granted =
-                ContextCompat.checkSelfPermission(
-                    MainActivity.this,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED;
-            return granted ? "granted" : "denied";
+            if (hasRecordAudioPermission()) return "granted";
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            return prefs.getBoolean(KEY_MIC_PROMPTED, false) ? "denied" : "prompt";
         }
     }
 }

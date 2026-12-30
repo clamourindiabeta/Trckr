@@ -21,6 +21,7 @@ import {
   normalizeClimberStyle,
   toDbSceneMode,
 } from "@/lib/utils/theme";
+import { normalizeVoiceSettings, type AuraVoiceSettings } from "@/lib/voice-settings";
 import type { NotificationPreferences, ProfileCustomColours } from "@/types/profile";
 
 export type ActionResult<TFieldErrors = Record<string, string>> =
@@ -461,4 +462,60 @@ export async function updateAvatarPathAction(
   revalidatePath("/settings");
   revalidatePath("/dashboard");
   return { ok: true, avatarUrl };
+}
+
+export async function saveVoiceSettingsAction(
+  input: Partial<AuraVoiceSettings>,
+): Promise<{ ok: true; settings: AuraVoiceSettings } | { ok: false; error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { ok: false, error: "Your session expired. Please sign in again." };
+  }
+
+  const { data: existing } = await supabase
+    .from("profiles")
+    .select("custom_colours")
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  const currentColours =
+    existing?.custom_colours &&
+    typeof existing.custom_colours === "object" &&
+    !Array.isArray(existing.custom_colours)
+      ? (existing.custom_colours as Record<string, unknown>)
+      : {};
+
+  const existingVoice =
+    currentColours.voice_settings &&
+    typeof currentColours.voice_settings === "object" &&
+    !Array.isArray(currentColours.voice_settings)
+      ? (currentColours.voice_settings as Record<string, unknown>)
+      : {};
+
+  const normalized = normalizeVoiceSettings({
+    ...existingVoice,
+    ...input,
+  });
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      custom_colours: {
+        ...currentColours,
+        voice_settings: normalized,
+      },
+    })
+    .eq("user_id", user.id);
+
+  if (error) {
+    return { ok: false, error: mapProfileDbError(error.message) };
+  }
+
+  revalidatePath("/settings");
+  revalidatePath("/", "layout");
+  return { ok: true, settings: normalized };
 }

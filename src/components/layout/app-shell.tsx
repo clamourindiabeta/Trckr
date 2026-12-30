@@ -45,7 +45,7 @@ export function AppShell({
       defaultDate={defaultDate}
       defaultPriority={profile.default_priority}
     >
-      <AuraLiveProvider>
+      <AuraLiveProvider ownerName={profile.display_name}>
       <div
         data-app-shell=""
         className="relative flex min-h-[100dvh] w-full max-w-full overflow-x-clip text-ink transition-colors duration-[var(--duration-standard)]"

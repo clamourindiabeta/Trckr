@@ -5,12 +5,13 @@ import {
   buildLiveSystemInstruction,
 } from "@/lib/ai/live-tools";
 import { createClient } from "@/lib/data/supabase/server";
+import { isValidGeminiLiveVoice, normalizeVoiceSettings } from "@/lib/voice-settings";
 
 export const runtime = "nodejs";
 
 const DEFAULT_LIVE_MODEL = "models/gemini-live-1";
 
-export async function POST() {
+export async function POST(request: Request) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -19,6 +20,31 @@ export async function POST() {
   if (!user) {
     return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
   }
+
+  let requestedVoice: unknown;
+  try {
+    const body = (await request.json().catch(() => ({}))) as { voiceName?: unknown };
+    requestedVoice = body?.voiceName;
+  } catch {
+    requestedVoice = undefined;
+  }
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("custom_colours")
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  const customColours =
+    profile?.custom_colours &&
+    typeof profile.custom_colours === "object" &&
+    !Array.isArray(profile.custom_colours)
+      ? (profile.custom_colours as Record<string, unknown>)
+      : {};
+  const savedVoiceSettings = normalizeVoiceSettings(customColours.voice_settings);
+  const voiceName = isValidGeminiLiveVoice(requestedVoice)
+    ? requestedVoice
+    : savedVoiceSettings.voiceName;
 
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
@@ -45,7 +71,7 @@ export async function POST() {
         speechConfig: {
           voiceConfig: {
             prebuiltVoiceConfig: {
-              voiceName: "Aoede",
+              voiceName,
             },
           },
         },
@@ -102,6 +128,7 @@ export async function POST() {
         token: tokenName,
         wsUrl,
         model,
+        voiceName,
         apiVersion,
         expiresAt: expireTime,
         systemInstruction: systemInstructionText,

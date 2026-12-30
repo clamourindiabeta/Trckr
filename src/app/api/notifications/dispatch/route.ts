@@ -330,3 +330,7 @@ export async function POST(request: Request) {
     skippedQuietHours,
   });
 }
+
+export async function GET(request: Request) {
+  return POST(request);
+}

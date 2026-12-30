@@ -1,0 +1,16 @@
+{
+  "crons": [
+    {
+      "path": "/api/notifications/send-daily",
+      "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/notifications/send-daily",
+      "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/notifications/send-daily",
+      "schedule": "30 14 * * *"
+    }
+  ]
+}

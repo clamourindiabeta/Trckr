@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import type { ExportThemeId } from "@/lib/ai/export-design";
 import {
   buildEditorialPrintHtml,
@@ -10,6 +16,7 @@ import {
   hasDevanagari,
   protocolDocHasDevanagari,
 } from "@/lib/ai/export-pdf";
+import { isNativePdfPlatform, openPdfInNativeApp } from "@/lib/ai/open-native-pdf";
 import type { ProtocolPdfDocOk } from "@/lib/ai/pdf-protocol";
 import { cn } from "@/lib/utils/cn";
 
@@ -26,6 +33,15 @@ export interface PdfArtifactViewerProps {
   protocolDoc?: ProtocolPdfDocOk;
   localDate?: string;
   onDownload: () => void;
+  onNotify?: (message: string, tone?: "neutral" | "error") => void;
+}
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4.0;
+const ZOOM_STEP = 0.25;
+
+function clampZoom(val: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(val * 100) / 100));
 }
 
 interface PdfJsPageLike {
@@ -46,7 +62,6 @@ interface SinglePdfPageProps {
   docHandle: PdfJsDocumentLike;
   pageNum: number;
   containerWidth: number;
-  zoomPreset: PdfZoomPreset;
   registerPageEl: (pageNum: number, el: HTMLDivElement | null) => void;
 }
 
@@ -54,7 +69,6 @@ function SinglePdfPage({
   docHandle,
   pageNum,
   containerWidth,
-  zoomPreset,
   registerPageEl,
 }: SinglePdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -75,18 +89,18 @@ function SinglePdfPage({
         if (cancelled || !canvasRef.current) return;
 
         const canvas = canvasRef.current;
-        const availW = Math.max(200, containerWidth - 32);
+        const availW = Math.max(200, containerWidth - 28);
         const baseViewport = page.getViewport({ scale: 1 });
         const fitWidthScale = availW / baseViewport.width;
-        const factor = zoomPreset === "fit" ? 1 : zoomPreset;
-        const cssScale = Math.max(0.3, Math.min(3, fitWidthScale * factor));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // Render slightly higher resolution (capped) so pinch/wheel zooming stays razor crisp.
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const renderMultiplier = Math.max(1.5, dpr);
 
-        const viewport = page.getViewport({ scale: cssScale * dpr });
+        const viewport = page.getViewport({ scale: fitWidthScale * renderMultiplier });
         canvas.width = Math.floor(viewport.width);
         canvas.height = Math.floor(viewport.height);
-        canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
-        canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
+        canvas.style.width = `${Math.floor(fitWidthScale * baseViewport.width)}px`;
+        canvas.style.height = `${Math.floor(fitWidthScale * baseViewport.height)}px`;
 
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
@@ -113,7 +127,7 @@ function SinglePdfPage({
         // Ignore cancel errors.
       }
     };
-  }, [docHandle, pageNum, containerWidth, zoomPreset]);
+  }, [docHandle, pageNum, containerWidth]);
 
   return (
     <div
@@ -123,7 +137,7 @@ function SinglePdfPage({
     >
       <canvas
         ref={canvasRef}
-        className="block rounded-sm bg-white shadow-[0_8px_28px_rgba(0,0,0,0.22)]"
+        className="block rounded-sm bg-white shadow-[0_8px_28px_rgba(0,0,0,0.22)] select-none"
       />
     </div>
   );
@@ -134,12 +148,12 @@ export function PdfArtifactViewer({
   title,
   filename,
   refreshKey = 0,
-  zoomPreset = "fit",
   themeId = "classic",
   dark = false,
   protocolDoc,
   localDate,
   onDownload,
+  onNotify,
 }: PdfArtifactViewerProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -147,14 +161,76 @@ export function PdfArtifactViewer({
   const [numPages, setNumPages] = useState(0);
   const [docHandle, setDocHandle] = useState<PdfJsDocumentLike | null>(null);
   const [containerWidth, setContainerWidth] = useState(520);
+  const [openingNative, setOpeningNative] = useState(false);
 
+  // Free-hand zoom (0.5–4.0) & pan state (CSS transform for silky 60fps gestures).
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+
+  const isNative = isNativePdfPlatform();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const pdfBytesRef = useRef<Uint8Array | null>(null);
+
+  // Live pointer tracking for pinch-to-zoom, free-hand pan, and double-tap toggle.
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartRef = useRef<{
+    distance: number;
+    startZoom: number;
+  } | null>(null);
+  const panStartRef = useRef<{
+    x: number;
+    y: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number }>({ time: 0, x: 0, y: 0 });
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+    panRef.current = pan;
+  }, [zoom, pan]);
+
   const isDevanagariDoc = protocolDoc
     ? protocolDocHasDevanagari(protocolDoc)
     : hasDevanagari(content);
 
-  // Measure drawer width continuously via ResizeObserver so Fit Width stays crisp on resize.
+  const resetToFit = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
+  const clampPan = useCallback((nextX: number, nextY: number, z: number) => {
+    const vp = scrollContainerRef.current;
+    if (!vp || z <= 1.01) return { x: 0, y: 0 };
+    const maxPanX = Math.max(0, (vp.clientWidth * (z - 1)) / 2 + 80);
+    const maxPanY = Math.max(0, (vp.clientHeight * (z - 1)) / 2 + 240);
+    return {
+      x: Math.max(-maxPanX, Math.min(maxPanX, nextX)),
+      y: Math.max(-maxPanY, Math.min(maxPanY, nextY)),
+    };
+  }, []);
+
+  const stepZoom = useCallback(
+    (delta: number) => {
+      setZoom((prev) => {
+        const next = clampZoom(prev + delta);
+        if (next <= 1.01) {
+          setPan({ x: 0, y: 0 });
+        } else {
+          setPan((p) => clampPan(p.x, p.y, next));
+        }
+        return next;
+      });
+    },
+    [clampPan],
+  );
+
+  // Measure viewport width continuously via ResizeObserver.
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
@@ -177,7 +253,29 @@ export function PdfArtifactViewer({
     return () => observer.disconnect();
   }, []);
 
-  // Build PDF bytes via jsPDF and load into PDF.js (skip for Devanagari, rendered via HarfBuzz HTML preview).
+  // Ctrl/Meta + Mouse Wheel / Trackpad pinch smooth zooming on desktop.
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      const next = clampZoom(zoomRef.current * factor);
+      setZoom(next);
+      if (next <= 1.01) {
+        setPan({ x: 0, y: 0 });
+      } else {
+        setPan((p) => clampPan(p.x, p.y, next));
+      }
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [clampPan]);
+
+  // Build PDF bytes via jsPDF and load into PDF.js (zero native browser toolbar/iframe).
   useEffect(() => {
     if (isDevanagariDoc) return;
     let active = true;
@@ -189,6 +287,9 @@ export function PdfArtifactViewer({
       setDocHandle(null);
       setCurrentPage(1);
       setNumPages(0);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      pdfBytesRef.current = null;
       pageElsRef.current.clear();
 
       try {
@@ -201,10 +302,13 @@ export function PdfArtifactViewer({
 
         if (!active) return;
 
+        // Keep a copy of raw bytes for instant one-tap native PDF app launch on Android.
+        pdfBytesRef.current = bytes;
+
         // Self-hosted worker copied to /public/pdf.worker.min.mjs (works offline & in Capacitor).
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
 
-        const loadingTask = pdfjs.getDocument({ data: bytes });
+        const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
         const doc = (await loadingTask.promise) as unknown as PdfJsDocumentLike;
 
         if (!active) {
@@ -238,7 +342,7 @@ export function PdfArtifactViewer({
     };
   }, [content, title, filename, refreshKey, themeId, isDevanagariDoc, protocolDoc, localDate]);
 
-  // Track the currently visible page as the user scrolls continuously through all pages.
+  // Track visible page number as user scrolls continuously through multi-page PDFs.
   useEffect(() => {
     const root = scrollContainerRef.current;
     if (!root || numPages === 0 || typeof IntersectionObserver === "undefined") return;
@@ -285,6 +389,127 @@ export function PdfArtifactViewer({
     }
   };
 
+  const getPointerDistance = () => {
+    const pts = Array.from(pointersRef.current.values());
+    if (pts.length < 2) return 0;
+    const dx = pts[0]!.x - pts[1]!.x;
+    const dy = pts[0]!.y - pts[1]!.y;
+    return Math.hypot(dx, dy);
+  };
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // Allow pinch-to-zoom and free-hand drag-to-pan without browser text selection.
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size === 2) {
+      pinchStartRef.current = {
+        distance: Math.max(10, getPointerDistance()),
+        startZoom: zoomRef.current,
+      };
+      panStartRef.current = null;
+      setDragging(false);
+      return;
+    }
+
+    if (pointersRef.current.size === 1) {
+      const now = Date.now();
+      const prevTap = lastTapRef.current;
+      const dist = Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y);
+      if (now - prevTap.time < 280 && dist < 24) {
+        // Double-tap / double-click toggles between Fit Width (100%) and 200% zoom.
+        lastTapRef.current = { time: 0, x: 0, y: 0 };
+        if (zoomRef.current > 1.05) {
+          resetToFit();
+        } else {
+          setZoom(2);
+          setPan({ x: 0, y: 0 });
+        }
+        return;
+      }
+      lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+
+      if (zoomRef.current > 1.01) {
+        panStartRef.current = {
+          x: e.clientX,
+          y: e.clientY,
+          startPanX: panRef.current.x,
+          startPanY: panRef.current.y,
+        };
+        setDragging(true);
+      }
+    }
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size === 2 && pinchStartRef.current) {
+      const currentDist = Math.max(10, getPointerDistance());
+      const scaleFactor = currentDist / pinchStartRef.current.distance;
+      const nextZoom = clampZoom(pinchStartRef.current.startZoom * scaleFactor);
+      setZoom(nextZoom);
+      if (nextZoom <= 1.01) {
+        setPan({ x: 0, y: 0 });
+      } else {
+        setPan((p) => clampPan(p.x, p.y, nextZoom));
+      }
+      return;
+    }
+
+    if (pointersRef.current.size === 1 && panStartRef.current && zoomRef.current > 1.01) {
+      const dx = e.clientX - panStartRef.current.x;
+      const dy = e.clientY - panStartRef.current.y;
+      setPan(
+        clampPan(
+          panStartRef.current.startPanX + dx,
+          panStartRef.current.startPanY + dy,
+          zoomRef.current,
+        ),
+      );
+    }
+  };
+
+  const handlePointerUpOrCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchStartRef.current = null;
+    }
+    if (pointersRef.current.size === 0) {
+      panStartRef.current = null;
+      setDragging(false);
+    }
+  };
+
+  const handleOpenInNativeApp = async () => {
+    if (openingNative) return;
+    setOpeningNative(true);
+    try {
+      let bytes = pdfBytesRef.current;
+      if (!bytes) {
+        const res =
+          protocolDoc && localDate
+            ? await generateProtocolPdfBytes({ doc: protocolDoc, localDate, filename, themeId })
+            : await generatePdfBytes({
+                content,
+                title: title.replace(/\.pdf$/i, ""),
+                filename,
+                themeId,
+              });
+        bytes = res.bytes;
+        pdfBytesRef.current = bytes;
+      }
+      const opened = await openPdfInNativeApp(bytes, filename);
+      if (!opened.ok) {
+        onNotify?.(opened.error, "error");
+      }
+    } catch {
+      onNotify?.("Could not open PDF in a viewer app.", "error");
+    } finally {
+      setOpeningNative(false);
+    }
+  };
+
   if (isDevanagariDoc) {
     const printHtml =
       protocolDoc && localDate
@@ -322,17 +547,33 @@ export function PdfArtifactViewer({
     );
   }
 
+  const zoomPercent = Math.round(zoom * 100);
+  const pillBtnClass = cn(
+    "inline-flex h-7 min-w-[28px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11.5px] font-medium transition cursor-pointer",
+    dark
+      ? "text-zinc-200 hover:bg-white/12 active:bg-white/18"
+      : "text-neutral-800 hover:bg-black/[0.06] active:bg-black/10",
+  );
+
   return (
     <div
       className={cn(
-        "relative flex h-full min-h-0 flex-col",
+        "relative flex h-full min-h-0 flex-col overflow-hidden",
         dark ? "bg-[#111318]" : "bg-neutral-100/90",
       )}
     >
-      {/* Continuous scrollable multi-page PDF reader */}
+      {/* Continuous scrollable + pinch-zoomable + free-hand pannable PDF canvas viewport */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-auto px-4 py-5 [-webkit-overflow-scrolling:touch]"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUpOrCancel}
+        onPointerCancel={handlePointerUpOrCancel}
+        style={{ touchAction: zoom > 1.01 ? "none" : "pan-y pinch-zoom" }}
+        className={cn(
+          "flex-1 overflow-y-auto overflow-x-hidden px-3 py-5 pb-20 [-webkit-overflow-scrolling:touch]",
+          zoom > 1.01 ? (dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-default",
+        )}
       >
         {loading ? (
           <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 text-xs text-muted">
@@ -351,14 +592,23 @@ export function PdfArtifactViewer({
             </button>
           </div>
         ) : docHandle ? (
-          <div className="flex flex-col gap-4 pb-10">
+          <div
+            ref={contentRef}
+            style={{
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transformOrigin: "top center",
+            }}
+            className={cn(
+              "flex flex-col gap-4 will-change-transform",
+              dragging ? "" : "transition-transform duration-100 ease-out",
+            )}
+          >
             {Array.from({ length: numPages }, (_, idx) => (
               <SinglePdfPage
                 key={`${filename}-${idx + 1}`}
                 docHandle={docHandle}
                 pageNum={idx + 1}
                 containerWidth={containerWidth}
-                zoomPreset={zoomPreset}
                 registerPageEl={registerPageEl}
               />
             ))}
@@ -366,18 +616,115 @@ export function PdfArtifactViewer({
         ) : null}
       </div>
 
-      {/* Floating bottom-right page counter pill (non-blocking) */}
+      {/* Minimalist floating glass control pill (bottom-center, zero native dropdowns) */}
       {!loading && !error && numPages > 0 ? (
         <div
-          aria-live="polite"
+          role="toolbar"
+          aria-label="PDF viewer controls"
           className={cn(
-            "pointer-events-none absolute bottom-4 right-4 z-10 rounded-full border px-3 py-1 text-xs font-medium tabular-nums shadow-md backdrop-blur-md",
+            "absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-full border px-2 py-1 shadow-[0_8px_28px_rgba(0,0,0,0.2)] backdrop-blur-md no-scrollbar",
             dark
-              ? "border-white/10 bg-[#1B1F27]/90 text-zinc-100"
-              : "border-black/[0.08] bg-white/90 text-neutral-800",
+              ? "border-white/12 bg-[#1B1F27]/90 text-zinc-100"
+              : "border-black/[0.08] bg-white/92 text-neutral-800",
           )}
         >
-          Page {currentPage} / {numPages}
+          <button
+            type="button"
+            disabled={zoom <= MIN_ZOOM}
+            onClick={() => stepZoom(-ZOOM_STEP)}
+            aria-label="Zoom out"
+            title="Zoom out"
+            className={cn(pillBtnClass, "disabled:opacity-35")}
+          >
+            −
+          </button>
+
+          <button
+            type="button"
+            onClick={resetToFit}
+            title="Reset to Fit width"
+            aria-label={`Zoom ${zoomPercent} percent, tap to reset`}
+            className={cn(pillBtnClass, "min-w-[46px] tabular-nums")}
+          >
+            {zoomPercent}%
+          </button>
+
+          <button
+            type="button"
+            disabled={zoom >= MAX_ZOOM}
+            onClick={() => stepZoom(ZOOM_STEP)}
+            aria-label="Zoom in"
+            title="Zoom in"
+            className={cn(pillBtnClass, "disabled:opacity-35")}
+          >
+            +
+          </button>
+
+          <span
+            aria-hidden="true"
+            className={cn("mx-1 h-4 w-px shrink-0", dark ? "bg-white/12" : "bg-black/10")}
+          />
+
+          <button
+            type="button"
+            onClick={resetToFit}
+            title="Fit width"
+            aria-label="Fit width"
+            className={pillBtnClass}
+          >
+            Fit
+          </button>
+
+          <span
+            aria-live="polite"
+            className={cn(
+              "shrink-0 px-2 text-[11px] font-medium tabular-nums whitespace-nowrap",
+              dark ? "text-zinc-300" : "text-neutral-600",
+            )}
+          >
+            Page {currentPage} / {numPages}
+          </span>
+
+          <span
+            aria-hidden="true"
+            className={cn("mx-0.5 h-4 w-px shrink-0", dark ? "bg-white/12" : "bg-black/10")}
+          />
+
+          {isNative ? (
+            <button
+              type="button"
+              disabled={openingNative}
+              onClick={() => void handleOpenInNativeApp()}
+              title="Open in PDF App"
+              aria-label="Open in PDF App"
+              className={cn(pillBtnClass, "px-2.5 font-semibold whitespace-nowrap disabled:opacity-50")}
+            >
+              {openingNative ? "Opening…" : "Open App"}
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={onDownload}
+            title="Download PDF"
+            aria-label="Download PDF"
+            className={cn(pillBtnClass, "px-2")}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-3.5 w-3.5"
+            >
+              <path d="M10 3.5v9" />
+              <path d="M6.5 9.2L10 12.7l3.5-3.5" />
+              <path d="M4 14.5v1.3A1.7 1.7 0 0 0 5.7 17.5h8.6a1.7 1.7 0 0 0 1.7-1.7v-1.3" />
+            </svg>
+          </button>
         </div>
       ) : null}
     </div>

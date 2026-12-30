@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { TimezonePicker } from "@/components/onboarding/timezone-picker";
 import { AvatarUploader } from "@/components/settings/avatar-uploader";
 import { NotificationPreferencesPanel } from "@/components/settings/notification-preferences-panel";
+import { VoiceWakeWordCard } from "@/components/settings/voice-wake-word-card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { TiltCard3D } from "@/components/ui/tilt-card-3d";
@@ -74,6 +75,7 @@ import {
   type ProfileSettingsErrors,
 } from "@/lib/validations/settings";
 import type { UserProfile } from "@/types/profile";
+import type { AuraVoiceSettings } from "@/lib/voice-settings";
 
 export interface SettingsClientProps {
   profile: UserProfile;
@@ -85,6 +87,7 @@ export interface SettingsClientProps {
   lockedFolderCount: number;
   initialAutoLockMinutes: number;
   initialFaceLockDefault: boolean;
+  initialVoiceSettings: AuraVoiceSettings;
 }
 
 type SectionId =
@@ -187,6 +190,7 @@ export function SettingsClient({
   lockedFolderCount,
   initialAutoLockMinutes,
   initialFaceLockDefault,
+  initialVoiceSettings,
 }: SettingsClientProps) {
   const { toasts, show, dismiss } = useToast();
   const { buddyName, setBuddyName } = useBuddyName();
@@ -1425,7 +1429,7 @@ export function SettingsClient({
                   Hands-free Wake Phrase
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted">
-                  Say &ldquo;Hey Aura&rdquo;, &ldquo;I feel the aura&rdquo;, &ldquo;Ok Aura&rdquo;, or &ldquo;Hi Aura&rdquo; while this tab is open to start Aura Live automatically.
+                  Quick toggle synced with the Voice &amp; Wake Word card below.
                 </p>
               </div>
               <button
@@ -1448,6 +1452,14 @@ export function SettingsClient({
               </button>
             </div>
           </section>
+
+          <VoiceWakeWordCard
+            initialSettings={initialVoiceSettings}
+            displayName={profile.display_name ?? ""}
+            onNotify={(message, tone) =>
+              show({ message, tone: tone ?? "neutral" })
+            }
+          />
 
           {/* CARD 6: AI & CONTENT NICHE RECOMMENDATIONS */}
           <section

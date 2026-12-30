@@ -48,14 +48,14 @@ export function MobileBottomNav() {
 
   const primaryClass = (active: boolean) =>
     cn(
-      "flex min-h-[44px] min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-[var(--radius-input)] py-1.5 text-[11px] font-medium transition-colors duration-[var(--duration-instant)]",
+      "flex min-h-[48px] min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10.5px] font-medium",
       isDark
         ? active
           ? "font-semibold text-white"
-          : "text-zinc-400 hover:text-zinc-100"
+          : "text-zinc-400"
         : active
           ? "font-semibold text-[var(--accent-primary)]"
-          : "text-muted hover:text-ink",
+          : "text-neutral-500",
     );
 
   return (
@@ -63,13 +63,13 @@ export function MobileBottomNav() {
       <nav
         aria-label="Mobile navigation"
         className={cn(
-          "fixed bottom-0 left-0 right-0 z-30 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-xl transition-colors duration-200 tablet:hidden",
+          "fixed bottom-0 left-0 right-0 z-30 rounded-none border-t pb-[env(safe-area-inset-bottom)] tablet:hidden",
           isDark
-            ? "border-white/10 bg-[#161920]/95 shadow-[0_-4px_24px_rgba(0,0,0,0.45)]"
-            : "border-white/80 bg-white/94 shadow-[0_-4px_20px_rgba(23,32,28,0.06)]",
+            ? "border-white/10 bg-[#121212]/95"
+            : "border-black/[0.06] bg-[#FAF8F7]/95",
         )}
       >
-        <div className="flex items-center justify-around px-2 py-1.5">
+        <div className="flex items-center justify-around px-2">
           <Link
             href="/dashboard"
             prefetch={true}
@@ -81,6 +81,16 @@ export function MobileBottomNav() {
           </Link>
 
           <Link
+            href="/ai"
+            prefetch={true}
+            aria-current={isNavActive(pathname, "/ai") ? "page" : undefined}
+            className={primaryClass(isNavActive(pathname, "/ai"))}
+          >
+            <NavIcon name="ai" className="h-5 w-5" />
+            <span>Aura</span>
+          </Link>
+
+          <Link
             href="/calendar"
             prefetch={true}
             aria-current={isNavActive(pathname, "/calendar") ? "page" : undefined}
@@ -88,28 +98,6 @@ export function MobileBottomNav() {
           >
             <NavIcon name="calendar" className="h-5 w-5" />
             <span>Calendar</span>
-          </Link>
-
-          <button
-            type="button"
-            aria-label="Quick add"
-            onClick={() => openQuickAdd("task")}
-            className={cn(
-              "flex h-12 w-12 -mt-3 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white shadow-[0_6px_18px_rgba(23,32,28,0.22)] ring-4 transition active:scale-[0.95] cursor-pointer",
-              isDark ? "ring-[#161920]" : "ring-white/90",
-            )}
-          >
-            <NavIcon name="plus" className="h-5 w-5" />
-          </button>
-
-          <Link
-            href="/progress"
-            prefetch={true}
-            aria-current={isNavActive(pathname, "/progress") ? "page" : undefined}
-            className={primaryClass(isNavActive(pathname, "/progress"))}
-          >
-            <NavIcon name="progress" className="h-5 w-5" />
-            <span>Progress</span>
           </Link>
 
           <button
@@ -132,6 +120,17 @@ export function MobileBottomNav() {
         description="Explore all Aura areas and settings."
       >
         <div className="grid grid-cols-1 gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              openQuickAdd("task");
+            }}
+            className="mb-1 flex min-h-[44px] items-center gap-3 rounded-[var(--radius-input)] bg-[var(--accent-primary)]/10 px-3 text-sm font-semibold text-[var(--accent-primary)] cursor-pointer"
+          >
+            <NavIcon name="plus" />
+            <span>Quick add task</span>
+          </button>
           {MOBILE_MORE_ITEMS.map((item) => {
             const active = isNavActive(pathname, item.href);
             return (

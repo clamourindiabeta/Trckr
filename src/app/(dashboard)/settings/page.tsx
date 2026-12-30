@@ -6,6 +6,7 @@ import { sanitizeContentTopics } from "@/lib/content/recommendations";
 import { getCurrentProfile, getSignedAvatarUrl } from "@/lib/data/profile";
 import { parseStoredBodyStats } from "@/lib/health/nutrition-planner";
 import { parseStoredFolderLocks } from "@/lib/resources/folder-lock";
+import { normalizeVoiceSettings } from "@/lib/voice-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +44,7 @@ export default async function SettingsPage() {
     ? Number(rawPrivacy.autoLockMinutes)
     : 10;
   const initialFaceLockDefault = rawPrivacy.faceLockDefault !== false;
+  const initialVoiceSettings = normalizeVoiceSettings(customColours.voice_settings);
 
   const avatarUrl = await getSignedAvatarUrl(profile.avatar_path);
 
@@ -58,6 +60,7 @@ export default async function SettingsPage() {
         lockedFolderCount={lockedFolderCount}
         initialAutoLockMinutes={initialAutoLockMinutes}
         initialFaceLockDefault={initialFaceLockDefault}
+        initialVoiceSettings={initialVoiceSettings}
       />
     </PageContainer>
   );

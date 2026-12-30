@@ -9,10 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { CodeBlock } from "@/components/ai/code-block";
-import {
-  PdfArtifactViewer,
-  type PdfZoomPreset,
-} from "@/components/ai/pdf-artifact-viewer";
+import { PdfArtifactViewer } from "@/components/ai/pdf-artifact-viewer";
 import {
   buildSandboxedSrcDoc,
   formatArtifactLanguage,
@@ -338,14 +335,6 @@ function readStoredNumber(key: string, fallback: number, min: number, max: numbe
   return fallback;
 }
 
-const ZOOM_OPTIONS: ReadonlyArray<{ value: PdfZoomPreset; label: string }> = [
-  { value: "fit", label: "Fit width" },
-  { value: 0.75, label: "75%" },
-  { value: 1, label: "100%" },
-  { value: 1.25, label: "125%" },
-  { value: 1.5, label: "150%" },
-];
-
 export function ArtifactPreviewPanel({
   artifact,
   openArtifacts,
@@ -366,8 +355,6 @@ export function ArtifactPreviewPanel({
   const [tabChoice, setTabChoice] = useState<{ id: string; tab: "preview" | "code" } | null>(null);
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [zoomPreset, setZoomPreset] = useState<PdfZoomPreset>("fit");
-  const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [exportTheme, setExportTheme] = useState<ExportThemeId>(() =>
     typeof window === "undefined" ? DEFAULT_EXPORT_THEME : readStoredExportTheme(),
   );
@@ -394,7 +381,6 @@ export function ArtifactPreviewPanel({
 
   const asideRef = useRef<HTMLElement>(null);
   const switcherRef = useRef<HTMLDivElement>(null);
-  const zoomMenuRef = useRef<HTMLDivElement>(null);
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{ x: number; startW: number } | null>(null);
   const consoleDragStartRef = useRef<{ y: number; startH: number } | null>(null);
@@ -434,13 +420,10 @@ export function ArtifactPreviewPanel({
   };
 
   useEffect(() => {
-    if (!switcherOpen && !zoomMenuOpen && !themeMenuOpen) return;
+    if (!switcherOpen && !themeMenuOpen) return;
     const onDown = (e: PointerEvent) => {
       if (switcherOpen && switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
         setSwitcherOpen(false);
-      }
-      if (zoomMenuOpen && zoomMenuRef.current && !zoomMenuRef.current.contains(e.target as Node)) {
-        setZoomMenuOpen(false);
       }
       if (themeMenuOpen && themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
         setThemeMenuOpen(false);
@@ -449,7 +432,6 @@ export function ArtifactPreviewPanel({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setSwitcherOpen(false);
-        setZoomMenuOpen(false);
         setThemeMenuOpen(false);
       }
     };
@@ -459,7 +441,7 @@ export function ArtifactPreviewPanel({
       document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [switcherOpen, zoomMenuOpen, themeMenuOpen]);
+  }, [switcherOpen, themeMenuOpen]);
 
   useEffect(() => {
     if (!resizing) return;
@@ -656,9 +638,6 @@ export function ArtifactPreviewPanel({
     consoleDragStartRef.current = { y: e.clientY, startH };
     setResizingConsole(true);
   };
-
-  const activeZoomLabel =
-    ZOOM_OPTIONS.find((z) => z.value === zoomPreset)?.label ?? "Fit width";
 
   return (
     <aside
@@ -878,7 +857,6 @@ export function ArtifactPreviewPanel({
                 aria-label={`Export theme: ${activeExportTheme.label}`}
                 title="Choose export theme"
                 onClick={() => {
-                  setZoomMenuOpen(false);
                   setThemeMenuOpen((o) => !o);
                 }}
                 className={cn(
@@ -953,72 +931,7 @@ export function ArtifactPreviewPanel({
             </div>
           ) : null}
 
-          {isPdf ? (
-            <div ref={zoomMenuRef} className="relative shrink-0">
-              <button
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={zoomMenuOpen}
-                onClick={() => setZoomMenuOpen((o) => !o)}
-                className={cn(
-                  "inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition cursor-pointer",
-                  dark
-                    ? "text-zinc-200 hover:bg-white/[0.08]"
-                    : "text-neutral-700 hover:bg-neutral-100",
-                )}
-              >
-                <span className="tabular-nums">{activeZoomLabel}</span>
-                <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3 opacity-70">
-                  <path d="M4.5 6.5L8 10l3.5-3.5" />
-                </svg>
-              </button>
-              {zoomMenuOpen ? (
-                <div
-                  role="menu"
-                  aria-label="PDF zoom level"
-                  className={cn(
-                    "aura-popover-in absolute right-0 top-full z-50 mt-1.5 w-32 rounded-xl border p-1 shadow-xl backdrop-blur-md",
-                    dark
-                      ? "border-white/10 bg-[#1B1F27]/95 text-zinc-100"
-                      : "border-black/[0.08] bg-white/98 text-ink",
-                  )}
-                >
-                  {ZOOM_OPTIONS.map((opt) => {
-                    const active = opt.value === zoomPreset;
-                    return (
-                      <button
-                        key={String(opt.value)}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={active}
-                        onClick={() => {
-                          setZoomPreset(opt.value);
-                          setZoomMenuOpen(false);
-                        }}
-                        className={cn(
-                          "flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition cursor-pointer",
-                          dark
-                            ? active
-                              ? "bg-white/12 text-white"
-                              : "text-zinc-300 hover:bg-white/[0.06]"
-                            : active
-                              ? "bg-neutral-100 text-neutral-900"
-                              : "text-neutral-700 hover:bg-neutral-50",
-                        )}
-                      >
-                        <span>{opt.label}</span>
-                        {active ? (
-                          <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={cn("h-3.5 w-3.5", dark ? "text-sky-400" : "text-[var(--accent-primary)]")}>
-                            <path d="M4.5 10.5l3.5 3.5 7.5-8" />
-                          </svg>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </div>
-          ) : (
+          {isPdf ? null : (
             <>
               {canPreview ? (
                 <div
@@ -1233,12 +1146,12 @@ export function ArtifactPreviewPanel({
               content={artifact.content}
               title={artifact.title}
               filename={artifact.filename}
-              zoomPreset={zoomPreset}
               themeId={exportTheme}
               dark={dark}
               protocolDoc={artifact.protocolDoc}
               localDate={artifact.localDate}
               onDownload={() => void handleDownload()}
+              onNotify={onNotify}
             />
           ) : artifact.kind === "markdown" ? (
             <SafeArtifactMarkdown text={artifact.content} dark={dark} />

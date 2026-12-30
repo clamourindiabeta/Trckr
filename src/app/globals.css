@@ -1551,6 +1551,24 @@ html[data-splash-seen="true"] [data-app-loader] {
   animation: aura-ear-sparkle 1.3s ease-out forwards;
 }
 
+/* Instant zero-jank theme toggle (prevents 100+ DOM node color transitions during flip) */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+  animation-duration: 0.01ms !important;
+}
+
+/* Lighter GPU cost on mobile / Android WebView for large blurred surfaces */
+@media (max-width: 767px) {
+  .backdrop-blur-2xl,
+  .backdrop-blur-xl {
+    -webkit-backdrop-filter: blur(4px) !important;
+    backdrop-filter: blur(4px) !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aura-loader-emblem,
   .aura-loader-ring,
