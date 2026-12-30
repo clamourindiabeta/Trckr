@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { getGeminiApiKey, MISSING_GEMINI_KEY_MESSAGE } from "@/lib/ai/gemini";
+import {
+  AURA_LIVE_FUNCTION_DECLARATIONS,
+  buildLiveSystemInstruction,
+} from "@/lib/ai/live-tools";
 import { createClient } from "@/lib/data/supabase/server";
 
 export const runtime = "nodejs";
@@ -24,8 +28,7 @@ export async function POST() {
   const rawModel = process.env.GEMINI_LIVE_MODEL?.trim() || DEFAULT_LIVE_MODEL;
   const model = rawModel.startsWith("models/") ? rawModel : `models/${rawModel}`;
 
-  const systemInstructionText =
-    "You are Aura, Sambhav's personal AI companion inside the Aura productivity workspace. Be warm, concise, natural, and helpful in live voice conversation. Keep spoken replies conversational and clear without markdown symbols. Do not mention Gemini, Google, or LLMs.";
+  const systemInstructionText = buildLiveSystemInstruction();
 
   const now = Date.now();
   const expireTime = new Date(now + 10 * 60 * 1000).toISOString(); // 10 min session cap
@@ -50,6 +53,7 @@ export async function POST() {
       systemInstruction: {
         parts: [{ text: systemInstructionText }],
       },
+      tools: [{ functionDeclarations: AURA_LIVE_FUNCTION_DECLARATIONS }],
       inputAudioTranscription: {},
       outputAudioTranscription: {},
     },

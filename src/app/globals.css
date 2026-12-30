@@ -1,5 +1,40 @@
 @import "tailwindcss";
-@custom-variant dark (&:where([data-theme="__disabled__"]));
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));
+
+/* Full-screen dark mode root overrides (outer gutters, shell backdrop & dark scrollbars) */
+html[data-theme="dark"],
+html[data-theme="dark"] body {
+  color-scheme: dark;
+  background-color: #0F1115;
+  color: #F3F4F6;
+}
+
+html[data-theme="dark"] [data-app-shell] {
+  background: #0F1115 !important;
+  color: #F3F4F6;
+}
+
+html[data-theme="dark"] * {
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.26);
+}
 
 /* TRCKR Design System — Authoritative v1.0 Tokens (docs/spec.txt §3, §4, §7) */
 
@@ -997,10 +1032,53 @@ body {
   animation: aura-sparkle-pulse 2.2s ease-in-out infinite;
 }
 
+@keyframes aura-web-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.aura-web-search-shimmer {
+  background: linear-gradient(
+    90deg,
+    currentColor 0%,
+    currentColor 38%,
+    rgba(124, 58, 237, 0.72) 50%,
+    currentColor 62%,
+    currentColor 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aura-web-shimmer 2.1s linear infinite;
+}
+
+.aura-web-search-shimmer-dark {
+  background: linear-gradient(
+    90deg,
+    rgba(163, 163, 163, 1) 0%,
+    rgba(163, 163, 163, 1) 36%,
+    rgba(245, 245, 245, 1) 50%,
+    rgba(163, 163, 163, 1) 64%,
+    rgba(163, 163, 163, 1) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aura-web-shimmer 2.1s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aura-image-loader-mesh,
   .aura-image-loader-shimmer,
   .aura-sparkle-pulse,
+  .aura-web-search-shimmer,
+  .aura-web-search-shimmer-dark,
   .aura-buddy-zzz,
   .aura-buddy-heart {
     animation: none;
@@ -1086,4 +1164,416 @@ body {
 
 .aura-dust-right {
   animation: aura-dust-puff-right 0.55s ease-out forwards;
+}
+
+/* Quiet-luxury app open splash loader (pure CSS keyframes — zero runtime bloat) */
+html[data-splash-seen="true"] [data-app-loader] {
+  display: none !important;
+}
+
+@keyframes aura-loader-logo-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes aura-loader-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.045);
+  }
+}
+
+@keyframes aura-loader-ring {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.82;
+  }
+}
+
+@keyframes aura-loader-wordmark {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes aura-loader-progress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.aura-loader-emblem {
+  animation:
+    aura-loader-logo-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+    aura-loader-breathe 2.4s ease-in-out 0.55s infinite;
+}
+
+.aura-loader-ring {
+  animation: aura-loader-ring 2.2s ease-in-out infinite;
+}
+
+.aura-loader-wordmark {
+  animation: aura-loader-wordmark 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+}
+
+.aura-loader-progress {
+  animation: aura-loader-progress 1.25s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes aura-popover-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.aura-popover-in {
+  animation: aura-popover-in 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes auraPanelOpen {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.aura-panel-reveal {
+  transform-origin: bottom center;
+  animation: auraPanelOpen 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes aura-particle-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(0.9);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateY(-10px) scale(1.15);
+    opacity: 0.85;
+  }
+}
+
+.aura-particle {
+  animation: aura-particle-float 3.2s ease-in-out infinite;
+}
+
+/* 5-state interactive Aura Buddy character animations */
+@keyframes aura-buddy-jump {
+  0% {
+    transform: translateY(0) scaleX(1) scaleY(1);
+  }
+  18% {
+    transform: translateY(2px) scaleX(1.06) scaleY(0.92);
+  }
+  48% {
+    transform: translateY(-18px) scaleX(0.95) scaleY(1.06);
+  }
+  74% {
+    transform: translateY(1px) scaleX(1.04) scaleY(0.95);
+  }
+  100% {
+    transform: translateY(0) scaleX(1) scaleY(1);
+  }
+}
+
+@keyframes aura-shadow-jump {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(1);
+  }
+  48% {
+    opacity: 0.16;
+    transform: scale(0.68);
+  }
+}
+
+@keyframes aura-buddy-talk {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translateY(-3px) rotate(-1.6deg) scale(1.02);
+  }
+  50% {
+    transform: translateY(0) rotate(1.2deg) scale(1);
+  }
+  75% {
+    transform: translateY(-2.5px) rotate(-1deg) scale(1.015);
+  }
+}
+
+@keyframes aura-buddy-think {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  25% {
+    transform: translateX(-3px) rotate(-3.2deg);
+  }
+  75% {
+    transform: translateX(3px) rotate(3.2deg);
+  }
+}
+
+@keyframes aura-buddy-sleep {
+  0%,
+  100% {
+    transform: translateY(3px) scaleX(1.02) scaleY(0.96);
+  }
+  50% {
+    transform: translateY(1px) scaleX(0.99) scaleY(1.02);
+  }
+}
+
+@keyframes aura-buddy-ear-scratch {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0);
+  }
+  18% {
+    transform: rotate(-5.5deg) translateY(-1px);
+  }
+  32% {
+    transform: rotate(4.5deg) translateY(-2px);
+  }
+  46% {
+    transform: rotate(-5deg) translateY(-1px);
+  }
+  62% {
+    transform: rotate(3.5deg) translateY(-1.5px);
+  }
+  80% {
+    transform: rotate(-2deg) translateY(0);
+  }
+}
+
+@keyframes aura-cloud-bounce {
+  0%,
+  100% {
+    transform: translate(-50%, 0);
+  }
+  50% {
+    transform: translate(-50%, -6px);
+  }
+}
+
+@keyframes aura-think-dot {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes aura-ear-sparkle {
+  0% {
+    transform: scale(0.3) rotate(0deg);
+    opacity: 0;
+  }
+  35% {
+    transform: scale(1.1) rotate(18deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.6) rotate(42deg) translateY(-8px);
+    opacity: 0;
+  }
+}
+
+.aura-anim-jump {
+  transform-origin: bottom center;
+  animation: aura-buddy-jump 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.aura-shadow-jump {
+  animation: aura-shadow-jump 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.aura-anim-talk {
+  transform-origin: bottom center;
+  animation: aura-buddy-talk 1.15s ease-in-out infinite;
+}
+
+.aura-anim-think {
+  transform-origin: bottom center;
+  animation: aura-buddy-think 2.4s ease-in-out infinite;
+}
+
+.aura-anim-sleep {
+  transform-origin: bottom center;
+  animation: aura-buddy-sleep 3.6s ease-in-out infinite;
+}
+
+@keyframes aura-buddy-walk {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  25% {
+    transform: translateY(-5px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(0) rotate(2deg);
+  }
+  75% {
+    transform: translateY(-5px) rotate(0deg);
+  }
+}
+
+.aura-anim-walk {
+  transform-origin: bottom center;
+  animation: aura-buddy-walk 0.62s ease-in-out infinite;
+}
+
+@keyframes aura-fall-off-left {
+  0% {
+    opacity: 1;
+    transform: translateY(0) rotate(0deg);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(calc(100vh + 120px)) rotate(-18deg);
+  }
+}
+
+@keyframes aura-fall-off-right {
+  0% {
+    opacity: 1;
+    transform: translateY(0) rotate(0deg);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(calc(100vh + 120px)) rotate(18deg);
+  }
+}
+
+@keyframes aura-respawn-drop {
+  0% {
+    opacity: 1;
+    transform: translateY(-110vh) scaleX(0.96) scaleY(1.04);
+  }
+  62% {
+    opacity: 1;
+    transform: translateY(0) scaleX(1.12) scaleY(0.84);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(-12px) scaleX(0.95) scaleY(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleX(1) scaleY(1);
+  }
+}
+
+.aura-fall-off-left {
+  transform-origin: center center;
+  animation: aura-fall-off-left 450ms cubic-bezier(0.55, 0.085, 0.68, 0.53) forwards;
+}
+
+.aura-fall-off-right {
+  transform-origin: center center;
+  animation: aura-fall-off-right 450ms cubic-bezier(0.55, 0.085, 0.68, 0.53) forwards;
+}
+
+.aura-respawn-drop {
+  transform-origin: bottom center;
+  animation: aura-respawn-drop 550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.aura-anim-ear {
+  transform-origin: bottom center;
+  animation: aura-buddy-ear-scratch 1.4s ease-in-out forwards;
+}
+
+.aura-cloud-bounce {
+  animation: aura-cloud-bounce 2.8s ease-in-out infinite;
+}
+
+.aura-think-dot {
+  animation: aura-think-dot 1.2s ease-in-out infinite;
+}
+
+.aura-ear-sparkle {
+  animation: aura-ear-sparkle 1.3s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-loader-emblem,
+  .aura-loader-ring,
+  .aura-loader-wordmark,
+  .aura-loader-progress,
+  .aura-popover-in,
+  .aura-panel-reveal,
+  .aura-particle,
+  .aura-anim-jump,
+  .aura-anim-walk,
+  .aura-fall-off-left,
+  .aura-fall-off-right,
+  .aura-respawn-drop,
+  .aura-shadow-jump,
+  .aura-anim-talk,
+  .aura-anim-think,
+  .aura-anim-sleep,
+  .aura-anim-ear,
+  .aura-cloud-bounce,
+  .aura-think-dot,
+  .aura-ear-sparkle {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
 }

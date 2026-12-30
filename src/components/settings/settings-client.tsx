@@ -19,6 +19,11 @@ import {
   type PriorityLevel,
   type UiSceneMode,
 } from "@/config/tokens";
+import {
+  BUDDY_COLOR_PRESETS,
+  useBuddyColor,
+} from "@/hooks/use-buddy-color";
+import { useBuddyName } from "@/hooks/use-buddy-name";
 import { useToast } from "@/hooks/use-toast";
 import { signOutAction } from "@/lib/data/auth-actions";
 import {
@@ -42,6 +47,17 @@ import {
   requestLocationPermission,
   type LocationPermissionStatus,
 } from "@/lib/year-garden/geolocation";
+import {
+  checkMicrophonePermission,
+  isNativeMicPlatform,
+  readAuraLiveEnabled,
+  readWakePhraseEnabled,
+  requestMicrophonePermission,
+  setAuraLiveEnabled,
+  setWakePhraseEnabled,
+  subscribeMicrophonePermission,
+  type MicrophonePermissionStatus,
+} from "@/lib/microphone";
 import { cn } from "@/lib/utils/cn";
 import {
   applyPaletteToDocument,
@@ -173,6 +189,8 @@ export function SettingsClient({
   initialFaceLockDefault,
 }: SettingsClientProps) {
   const { toasts, show, dismiss } = useToast();
+  const { buddyName, setBuddyName } = useBuddyName();
+  const { buddyColor, colorPreset, setBuddyColor } = useBuddyColor();
   const [activeSection, setActiveSection] = useState<SectionId>("profile");
   const [editingProfile, setEditingProfile] = useState(false);
   const [bioAvailable, setBioAvailable] = useState<boolean | null>(null);
@@ -288,27 +306,97 @@ export function SettingsClient({
   const [locationStatus, setLocationStatus] = useState<LocationPermissionStatus>("prompt");
   const [checkingLocation, setCheckingLocation] = useState(false);
   const [requestingLocation, setRequestingLocation] = useState(false);
+  const [micStatus, setMicStatus] = useState<MicrophonePermissionStatus>("prompt");
+  const [requestingMic, setRequestingMic] = useState(false);
+  const [micBlockedAfterAttempt, setMicBlockedAfterAttempt] = useState(false);
+  const [liveVoiceEnabled, setLiveVoiceEnabled] = useState(true);
+  const [wakePhraseEnabled, setWakePhraseEnabledState] = useState(false);
 
   useEffect(() => {
     let active = true;
     void isPlatformBiometricAvailable().then((avail) => {
       if (active) setBioAvailable(avail);
     });
+    const initTimer = window.setTimeout(() => {
+      if (active) {
+        setLiveVoiceEnabled(readAuraLiveEnabled());
+        setWakePhraseEnabledState(readWakePhraseEnabled());
+      }
+    }, 0);
     const syncPerm = () => {
       void checkLocationPermission().then((status) => {
         if (active) setLocationStatus(status);
       });
+      void checkMicrophonePermission().then((status) => {
+        if (active) setMicStatus(status);
+      });
     };
     syncPerm();
+    const unsubMic = subscribeMicrophonePermission((status) => {
+      if (active) {
+        setMicStatus(status);
+        if (status === "granted") setMicBlockedAfterAttempt(false);
+      }
+    });
     const onVisible = () => {
       if (document.visibilityState === "visible") syncPerm();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
+      window.clearTimeout(initTimer);
+      unsubMic();
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
+
+  const handleAllowMicrophone = async () => {
+    if (requestingMic) return;
+    setRequestingMic(true);
+    try {
+      // Trigger getUserMedia directly inside the user click handler.
+      const next = await requestMicrophonePermission();
+      setMicStatus(next);
+      if (next === "granted") {
+        setMicBlockedAfterAttempt(false);
+        show({ message: "Microphone access allowed for Aura Live.", tone: "success" });
+      } else if (next === "insecure") {
+        show({ message: "Microphone requires HTTPS or localhost.", tone: "error" });
+      } else if (next === "denied") {
+        setMicBlockedAfterAttempt(true);
+        show({
+          message: isNativeMicPlatform()
+            ? "Enable Microphone in Phone Settings → Apps → Aura → Permissions → Microphone."
+            : "Click the lock/tune icon next to the URL → Microphone → Allow.",
+          tone: "neutral",
+        });
+      }
+    } finally {
+      setRequestingMic(false);
+    }
+  };
+
+  const handleToggleLiveVoice = () => {
+    const next = !liveVoiceEnabled;
+    setLiveVoiceEnabled(next);
+    setAuraLiveEnabled(next);
+    show({
+      message: next ? "Aura Live Voice enabled." : "Aura Live Voice turned off.",
+      tone: "neutral",
+    });
+  };
+
+  const handleToggleWakePhrase = () => {
+    const next = !wakePhraseEnabled;
+    setWakePhraseEnabledState(next);
+    setWakePhraseEnabled(next);
+    show({
+      message: next
+        ? 'Hands-free wake phrase on ("Hey Aura" / "I feel the aura").'
+        : "Hands-free wake phrase turned off.",
+      tone: "neutral",
+    });
+  };
 
   const handleRefreshLocation = async () => {
     if (checkingLocation) return;
@@ -1224,6 +1312,143 @@ export function SettingsClient({
             </div>
           </section>
 
+          {/* CARD 5C: MICROPHONE & VOICE PERMISSIONS */}
+          <section
+            id="settings-permissions"
+            className="scroll-mt-6 flex flex-col gap-4 rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg)] p-6 shadow-[var(--shadow-1)] backdrop-blur-xl"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-heading text-xl font-medium text-ink">
+                  Permissions
+                </h2>
+                <p className="text-xs text-muted">
+                  Manage Microphone &amp; Voice access for Aura Live and voice dictation.
+                </p>
+              </div>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold",
+                  micStatus === "granted"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : micStatus === "denied"
+                      ? "border-rose-200 bg-rose-50 text-rose-700"
+                      : "border-amber-200 bg-amber-50 text-amber-800",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    micStatus === "granted"
+                      ? "bg-emerald-500"
+                      : micStatus === "denied"
+                        ? "bg-rose-500"
+                        : "bg-amber-500",
+                  )}
+                />
+                {micStatus === "granted"
+                  ? "Allowed"
+                  : micStatus === "denied"
+                    ? "Blocked"
+                    : micStatus === "insecure"
+                      ? "HTTPS Required"
+                      : "Not Asked"}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-divider/60 bg-paper/55 p-4">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-ink">
+                  Microphone &amp; Voice
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                  {micStatus === "insecure"
+                    ? "Microphone requires HTTPS or localhost."
+                    : micStatus === "denied" || micBlockedAfterAttempt
+                      ? isNativeMicPlatform()
+                        ? "Open Phone Settings → Apps → Aura → Permissions → Microphone, then return here."
+                        : "Click the lock/tune icon next to the URL → Microphone → Allow."
+                      : micStatus === "granted"
+                        ? "Microphone is ready for Aura Live voice calls and dictation."
+                        : "Grant microphone access to use Aura Live voice calls and voice typing."}
+                </p>
+              </div>
+              {micStatus === "granted" ? (
+                <span className="inline-flex min-h-[36px] shrink-0 items-center rounded-full border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-700">
+                  Ready
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={requestingMic || micStatus === "insecure"}
+                  onClick={() => void handleAllowMicrophone()}
+                  className="inline-flex min-h-[40px] shrink-0 items-center rounded-full bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white shadow-xs transition hover:opacity-92 disabled:opacity-55 cursor-pointer"
+                >
+                  {requestingMic ? "Requesting…" : "Allow Microphone"}
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-divider/60 bg-paper/55 p-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink">
+                  Enable Aura Live Voice
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  Turn real-time voice conversations on or off across Aura. Saved locally on this device.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={liveVoiceEnabled}
+                aria-label="Enable Aura Live Voice"
+                onClick={handleToggleLiveVoice}
+                className={cn(
+                  "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer",
+                  liveVoiceEnabled ? "bg-[var(--accent-primary)]" : "bg-divider",
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-block h-4.5 w-4.5 rounded-full bg-white shadow-xs transition-transform",
+                    liveVoiceEnabled ? "translate-x-5.5" : "translate-x-1",
+                  )}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-divider/60 bg-paper/55 p-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink">
+                  Hands-free Wake Phrase
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  Say &ldquo;Hey Aura&rdquo;, &ldquo;I feel the aura&rdquo;, &ldquo;Ok Aura&rdquo;, or &ldquo;Hi Aura&rdquo; while this tab is open to start Aura Live automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={wakePhraseEnabled}
+                aria-label="Hands-free Wake Phrase"
+                onClick={handleToggleWakePhrase}
+                className={cn(
+                  "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer",
+                  wakePhraseEnabled ? "bg-[var(--accent-primary)]" : "bg-divider",
+                )}
+              >
+                <span
+                  className={cn(
+                    "inline-block h-4.5 w-4.5 rounded-full bg-white shadow-xs transition-transform",
+                    wakePhraseEnabled ? "translate-x-5.5" : "translate-x-1",
+                  )}
+                />
+              </button>
+            </div>
+          </section>
+
           {/* CARD 6: AI & CONTENT NICHE RECOMMENDATIONS */}
           <section
             id="settings-content-ai"
@@ -1234,8 +1459,63 @@ export function SettingsClient({
                 AI &amp; Content Niche Recommendations
               </h2>
               <p className="text-xs text-muted">
-                Feeds directly into smart recommendation generation on /content.
+                Personalize your 3D companion and smart recommendations on /content.
               </p>
+            </div>
+
+            <div className="flex flex-col gap-1.5 rounded-2xl border border-divider/60 bg-paper/55 p-4">
+              <label
+                htmlFor="buddy-name-input"
+                className="text-xs font-semibold text-ink"
+              >
+                Companion / Buddy Name
+              </label>
+              <input
+                id="buddy-name-input"
+                type="text"
+                value={buddyName}
+                maxLength={28}
+                onChange={(e) => setBuddyName(e.target.value)}
+                placeholder="Aura Buddy"
+                className={FIELD_CLASS}
+              />
+              <p className="text-[11px] text-muted">
+                Saved instantly on this device (works offline). Your companion greets you and introduces itself as{" "}
+                <span className="font-semibold text-ink">{buddyName}</span>.
+              </p>
+
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-divider/50 pt-3">
+                <div className="flex flex-col">
+                  <span className="text-xs font-semibold text-ink">
+                    Buddy Color
+                  </span>
+                  <span className="text-[11px] text-muted">
+                    {colorPreset.label}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Buddy color swatches">
+                  {BUDDY_COLOR_PRESETS.map((swatch) => {
+                    const active = swatch.id === buddyColor;
+                    return (
+                      <button
+                        key={swatch.id}
+                        type="button"
+                        onClick={() => setBuddyColor(swatch.id)}
+                        aria-label={`${swatch.label} buddy color`}
+                        aria-pressed={active}
+                        title={swatch.label}
+                        style={{ backgroundColor: swatch.hex }}
+                        className={cn(
+                          "h-7 w-7 rounded-full transition-transform hover:scale-110 cursor-pointer",
+                          active
+                            ? "ring-2 ring-ink ring-offset-2 ring-offset-paper scale-105"
+                            : "ring-1 ring-black/10 opacity-85 hover:opacity-100",
+                        )}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-2">

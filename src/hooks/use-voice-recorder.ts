@@ -28,11 +28,14 @@ function friendlyRecorderError(err: unknown): string {
     if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
       return "Microphone permission denied. Allow mic access in your browser or phone settings.";
     }
-    if (err.name === "NotFoundError") {
+    if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
       return "No microphone found on this device.";
     }
-    if (err.name === "NotReadableError") {
+    if (err.name === "NotReadableError" || err.name === "TrackStartError") {
       return "Microphone is already in use by another app.";
+    }
+    if (err.name === "SecurityError") {
+      return "Microphone access requires HTTPS or localhost.";
     }
   }
   if (err instanceof Error && err.message) return err.message;
@@ -71,13 +74,7 @@ export function useVoiceRecorder(): VoiceRecorderResult {
       return "Voice recording is not supported in this browser.";
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
 

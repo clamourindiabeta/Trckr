@@ -80,6 +80,7 @@ export interface GeminiRequestOptions {
   thinkingLevel?: "minimal" | "low";
   timeoutMs?: number;
   models?: ReadonlyArray<string>;
+  systemInstruction?: string;
 }
 
 export function getGeminiApiKey(): string {
@@ -210,6 +211,9 @@ async function callGeminiParts(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ parts }],
+            ...(opts.systemInstruction
+              ? { systemInstruction: { parts: [{ text: opts.systemInstruction }] } }
+              : {}),
             generationConfig: {
               temperature: opts.temperature ?? (opts.jsonMode ? 0.1 : 0.4),
               ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
@@ -333,16 +337,39 @@ export interface GeminiContentTurn {
   parts: GeminiPart[];
 }
 
+export interface GroundingCitation {
+  title: string;
+  url: string;
+  domain?: string;
+}
+
+export interface GeminiGroundingMeta {
+  citations: GroundingCitation[];
+  webSearchQueries: string[];
+}
+
 export interface GeminiStreamOptions extends GeminiRequestOptions {
   signal?: AbortSignal;
   systemInstruction?: string;
   idleTimeoutMs?: number;
+  tools?: Array<Record<string, unknown>>;
+  onGroundingMetadata?: (meta: GeminiGroundingMeta) => void;
+  onToolFallback?: (mode: "url_context_only" | "none") => void;
+}
+
+function getDomainFromUrl(rawUrl: string): string | undefined {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, "") || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
  * Streams plain text tokens from a multi-turn Gemini `contents` conversation via SSE
  * (`streamGenerateContent?alt=sse`). Uses an initial TTFB timeout and resets an idle
  * watchdog per received chunk so long responses never abort mid-sentence.
+ * Gracefully strips restricted tools (e.g. `google_search` on free tier) -> `url_context` -> plain.
  */
 export async function streamChat(
   contents: GeminiContentTurn[],
@@ -359,12 +386,19 @@ export async function streamChat(
   let lastStatus = 502;
   let lastDetail = "";
 
+  // Track active tool tier so google_search restrictions degrade cleanly to url_context -> none.
+  let activeTools: Array<Record<string, unknown>> | undefined =
+    opts.tools && opts.tools.length > 0 ? [...opts.tools] : undefined;
+
+  const hasTool = (list: Array<Record<string, unknown>> | undefined, key: string) =>
+    Boolean(list?.some((t) => Object.prototype.hasOwnProperty.call(t, key)));
+
   for (let i = 0; i < models.length; i += 1) {
     const model = models[i]!;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
     let includeThinkingConfig = Boolean(opts.thinkingLevel);
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       const linked = createLinkedAbortController(opts.signal, timeoutMs);
       let res: Response;
       try {
@@ -382,7 +416,15 @@ export async function streamChat(
           ...(opts.systemInstruction
             ? { systemInstruction: { parts: [{ text: opts.systemInstruction }] } }
             : {}),
+          ...(activeTools && activeTools.length > 0 ? { tools: activeTools } : {}),
         };
+
+        if (activeTools && activeTools.length > 0) {
+          console.log("[Aura Search] Sending tools:", {
+            model,
+            tools: activeTools.map((t) => Object.keys(t)[0]),
+          });
+        }
 
         res = await fetch(endpoint, {
           method: "POST",
@@ -394,6 +436,14 @@ export async function streamChat(
         linked.cleanup();
         if (opts.signal?.aborted) {
           throw networkErr;
+        }
+        if (activeTools && activeTools.length > 0) {
+          console.error(
+            "[Aura Search Error]",
+            "network",
+            networkErr instanceof Error ? networkErr.message : String(networkErr),
+            { model, tools: activeTools.map((t) => Object.keys(t)[0]) },
+          );
         }
         console.error(
           "Aura upstream stream error:",
@@ -422,7 +472,7 @@ export async function streamChat(
           model,
           res.status,
           res.statusText,
-          `attempt ${attempt + 1}/2`,
+          `attempt ${attempt + 1}`,
           rawBody.slice(0, 1000),
         );
 
@@ -430,10 +480,46 @@ export async function streamChat(
         if (
           includeThinkingConfig &&
           res.status === 400 &&
-          /thinking/i.test(detail) &&
-          attempt === 0
+          /thinking/i.test(detail)
         ) {
           includeThinkingConfig = false;
+          continue;
+        }
+
+        // Gracefully downgrade restricted/rate-limited google_search -> url_context -> plain generation.
+        const isToolError =
+          activeTools &&
+          activeTools.length > 0 &&
+          (res.status === 400 || res.status === 403 || res.status === 429) &&
+          /google[_ ]?search|url[_ ]?context|grounding|tool|quota|billing|not supported|not available|permission|feature|invalid argument/i.test(
+            detail,
+          );
+
+        if (activeTools && activeTools.length > 0) {
+          console.error(
+            "[Aura Search Error]",
+            res.status,
+            detail || rawBody.slice(0, 400),
+            { model, tools: activeTools.map((t) => Object.keys(t)[0]) },
+          );
+        }
+
+        if (isToolError && activeTools) {
+          if (hasTool(activeTools, "google_search") && hasTool(activeTools, "url_context")) {
+            console.warn(
+              `Aura stream: google_search unavailable on "${model}" (${res.status}); retrying with url_context only.`,
+            );
+            activeTools = activeTools.filter(
+              (t) => !Object.prototype.hasOwnProperty.call(t, "google_search"),
+            );
+            opts.onToolFallback?.("url_context_only");
+            continue;
+          }
+          console.warn(
+            `Aura stream: tools unavailable on "${model}" (${res.status}); retrying without tools.`,
+          );
+          activeTools = undefined;
+          opts.onToolFallback?.("none");
           continue;
         }
 
@@ -491,6 +577,20 @@ export async function streamChat(
         }, idleTimeoutMs);
       };
 
+      const seenUrls = new Set<string>();
+      const collectedCitations: GroundingCitation[] = [];
+      const collectedQueries = new Set<string>();
+
+      const emitCitation = (rawUrl?: string, rawTitle?: string) => {
+        if (!rawUrl || !/^https?:\/\//i.test(rawUrl.trim())) return;
+        const url = rawUrl.trim();
+        if (seenUrls.has(url)) return;
+        seenUrls.add(url);
+        const domain = getDomainFromUrl(url);
+        const title = (rawTitle ?? "").trim() || domain || url;
+        collectedCitations.push({ title, url, ...(domain ? { domain } : {}) });
+      };
+
       const extractDeltaFromLine = (rawLine: string): string => {
         const line = rawLine.trim();
         if (!line.startsWith("data:")) return "";
@@ -499,12 +599,90 @@ export async function streamChat(
         try {
           const parsed = JSON.parse(payload) as {
             candidates?: Array<{
-              content?: { parts?: Array<{ text?: string }> };
+              content?: {
+                parts?: Array<{
+                  text?: string;
+                  annotations?: Array<{
+                    type?: string;
+                    url_citation?: { url?: string; title?: string };
+                    url?: string;
+                    title?: string;
+                  }>;
+                }>;
+              };
+              groundingMetadata?: {
+                webSearchQueries?: string[];
+                groundingChunks?: Array<{
+                  web?: { uri?: string; title?: string };
+                }>;
+              };
+              urlContextMetadata?: {
+                urlMetadata?: Array<{ retrievedUrl?: string; urlRetrievalStatus?: string }>;
+              };
+              citationMetadata?: {
+                citationSources?: Array<{ uri?: string; title?: string }>;
+              };
             }>;
           };
-          return (parsed.candidates?.[0]?.content?.parts ?? [])
-            .map((p) => p.text ?? "")
-            .join("");
+
+          const cand = parsed.candidates?.[0];
+          const prevCount = collectedCitations.length;
+          const prevQueryCount = collectedQueries.size;
+
+          const gm = cand?.groundingMetadata;
+          if (Array.isArray(gm?.webSearchQueries)) {
+            for (const q of gm.webSearchQueries) {
+              if (typeof q === "string" && q.trim()) collectedQueries.add(q.trim());
+            }
+          }
+          if (Array.isArray(gm?.groundingChunks)) {
+            for (const chunk of gm.groundingChunks) {
+              emitCitation(chunk?.web?.uri, chunk?.web?.title);
+            }
+          }
+          if (Array.isArray(cand?.urlContextMetadata?.urlMetadata)) {
+            for (const um of cand.urlContextMetadata.urlMetadata) {
+              const status = um?.urlRetrievalStatus;
+              if (status && status !== "URL_RETRIEVAL_STATUS_SUCCESS") {
+                console.error("[Aura Web/URL Tool Error] url_context retrieval status:", {
+                  url: um?.retrievedUrl,
+                  status,
+                });
+                continue;
+              }
+              emitCitation(um?.retrievedUrl);
+            }
+          }
+          if (Array.isArray(cand?.citationMetadata?.citationSources)) {
+            for (const cs of cand.citationMetadata.citationSources) {
+              emitCitation(cs?.uri, cs?.title);
+            }
+          }
+
+          const parts = cand?.content?.parts ?? [];
+          for (const p of parts) {
+            if (Array.isArray(p.annotations)) {
+              for (const ann of p.annotations) {
+                emitCitation(
+                  ann?.url_citation?.url ?? ann?.url,
+                  ann?.url_citation?.title ?? ann?.title,
+                );
+              }
+            }
+          }
+
+          if (
+            opts.onGroundingMetadata &&
+            (collectedCitations.length !== prevCount ||
+              collectedQueries.size !== prevQueryCount)
+          ) {
+            opts.onGroundingMetadata({
+              citations: [...collectedCitations],
+              webSearchQueries: Array.from(collectedQueries),
+            });
+          }
+
+          return parts.map((p) => p.text ?? "").join("");
         } catch {
           return "";
         }
@@ -594,6 +772,198 @@ export async function generateJson<T>(
 
   const data = parseJsonFromModelText<T>(text);
   return { data, model, raw: text };
+}
+
+export interface GeminiFunctionCallSpec {
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface GeminiToolLoopResult {
+  text: string;
+  model: string;
+  callsMade: Array<{
+    name: string;
+    args: Record<string, unknown>;
+    response: Record<string, unknown>;
+  }>;
+}
+
+/**
+ * Runs a multi-turn Gemini function-calling loop (`generateContent` with `functionDeclarations`).
+ * Preserves the raw model `content` turn (including any `thoughtSignature` from Gemini 3+)
+ * when feeding `functionResponse` parts back into the conversation.
+ */
+export async function runChatWithTools(
+  initialContents: GeminiContentTurn[],
+  opts: GeminiRequestOptions & {
+    functionDeclarations: ReadonlyArray<Record<string, unknown>>;
+    executeTool: (call: GeminiFunctionCallSpec) => Promise<Record<string, unknown>>;
+    maxIterations?: number;
+    signal?: AbortSignal;
+  },
+): Promise<GeminiToolLoopResult> {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiApiError(MISSING_GEMINI_KEY_MESSAGE, 503);
+  }
+
+  const models = resolveGeminiModels(opts.models);
+  const timeoutMs = opts.timeoutMs ?? 20000;
+  const maxIterations = opts.maxIterations ?? 5;
+
+  let lastStatus = 502;
+  let lastDetail = "";
+
+  for (let mIdx = 0; mIdx < models.length; mIdx += 1) {
+    const model = models[mIdx]!;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const conversation: Array<{ role: string; parts: Array<Record<string, unknown>> }> =
+      initialContents.map((t) => ({
+        role: t.role,
+        parts: t.parts.map((p) => ({ ...p })),
+      }));
+    const callsMade: GeminiToolLoopResult["callsMade"] = [];
+    let failedModel = false;
+
+    for (let iter = 0; iter < maxIterations; iter += 1) {
+      const linked = createLinkedAbortController(opts.signal, timeoutMs);
+      let res: Response;
+      try {
+        res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: linked.controller.signal,
+          body: JSON.stringify({
+            contents: conversation,
+            ...(opts.systemInstruction
+              ? { systemInstruction: { parts: [{ text: opts.systemInstruction }] } }
+              : {}),
+            tools: [{ functionDeclarations: opts.functionDeclarations }],
+            generationConfig: {
+              temperature: opts.temperature ?? 0.2,
+              ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
+            },
+          }),
+        });
+      } catch (networkErr) {
+        linked.cleanup();
+        if (opts.signal?.aborted) throw networkErr;
+        lastStatus = 503;
+        lastDetail = networkErr instanceof Error ? networkErr.message : "Network error";
+        // Only switch models if no mutating tool has executed yet.
+        if (callsMade.length === 0 && mIdx < models.length - 1) {
+          failedModel = true;
+          break;
+        }
+        throw new GeminiApiError(BUSY_GEMINI_MESSAGE, 503);
+      }
+
+      if (!res.ok) {
+        const rawBody = await res.text();
+        linked.cleanup();
+        const detail = parseProviderErrorMessage(rawBody);
+        lastStatus = res.status;
+        lastDetail = detail;
+        console.error(
+          "Aura tool-call error:",
+          model,
+          res.status,
+          res.statusText,
+          rawBody.slice(0, 600),
+        );
+        const isModelUnavailable =
+          res.status === 404 ||
+          (res.status === 400 && /not found|not supported|unknown model/i.test(detail));
+        if (
+          callsMade.length === 0 &&
+          (isModelUnavailable || TRANSIENT_STATUSES.has(res.status)) &&
+          mIdx < models.length - 1
+        ) {
+          failedModel = true;
+          break;
+        }
+        throw buildFriendlyGeminiError(res.status, detail);
+      }
+
+      const json = (await res.json()) as {
+        candidates?: Array<{
+          content?: {
+            role?: string;
+            parts?: Array<
+              Record<string, unknown> & {
+                text?: string;
+                functionCall?: { name?: string; args?: Record<string, unknown> };
+              }
+            >;
+          };
+        }>;
+      };
+      linked.cleanup();
+
+      const candidateContent = json.candidates?.[0]?.content;
+      const parts = Array.isArray(candidateContent?.parts) ? candidateContent.parts : [];
+      const functionCalls = parts
+        .map((p) => p.functionCall)
+        .filter(
+          (fc): fc is { name: string; args?: Record<string, unknown> } =>
+            Boolean(fc && typeof fc.name === "string" && fc.name.trim().length > 0),
+        );
+
+      if (functionCalls.length === 0) {
+        const text = parts
+          .map((p) => (typeof p.text === "string" ? p.text : ""))
+          .join("")
+          .trim();
+        return { text, model, callsMade };
+      }
+
+      // Append exact model turn (preserving thoughtSignature / call ordering).
+      conversation.push({
+        role: candidateContent?.role || "model",
+        parts,
+      });
+
+      const responseParts: Array<Record<string, unknown>> = [];
+      for (const fc of functionCalls) {
+        const callName = fc.name.trim();
+        const callArgs = fc.args && typeof fc.args === "object" ? fc.args : {};
+        const toolResp = await opts.executeTool({ name: callName, args: callArgs });
+        callsMade.push({ name: callName, args: callArgs, response: toolResp });
+        responseParts.push({
+          functionResponse: {
+            name: callName,
+            response: toolResp,
+          },
+        });
+      }
+
+      conversation.push({ role: "user", parts: responseParts });
+    }
+
+    if (!failedModel) {
+      return { text: "", model, callsMade };
+    }
+  }
+
+  throw buildFriendlyGeminiError(lastStatus, lastDetail);
+}
+
+/**
+ * Generates raw JSON text using a dedicated systemInstruction and JSON MIME mode.
+ * Leaves parsing and schema validation to the caller (e.g. PDF Generation Protocol validator).
+ */
+export async function generateRawJsonWithSystem(
+  systemInstruction: string,
+  userPrompt: string,
+  opts: Omit<GeminiRequestOptions, "systemInstruction"> = {},
+): Promise<{ raw: string; model: string }> {
+  const { text, model } = await callGeminiParts([{ text: userPrompt }], {
+    ...opts,
+    systemInstruction,
+    jsonMode: true,
+  });
+  return { raw: text, model };
 }
 
 /** Analyzes an image (base64 + MIME type) and returns structured JSON output. */

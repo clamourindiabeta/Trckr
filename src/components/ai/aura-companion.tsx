@@ -1,7 +1,8 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Component,
   useCallback,
@@ -13,12 +14,34 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { AuraLiveCallOverlay } from "@/components/ai/aura-live-call-overlay";
-import { useVoiceRecorder } from "@/hooks/use-voice-recorder";
+import { useAuraLive } from "@/components/ai/aura-live-provider";
 import {
-  type LiveVoiceState,
-  useGeminiLiveVoice,
-} from "@/lib/gemini-live-client";
+  getBuddyColorPreset,
+  normalizeBuddyColor,
+  useBuddyColor,
+} from "@/hooks/use-buddy-color";
+import { useBuddyName } from "@/hooks/use-buddy-name";
+import { useBuddyQuips } from "@/hooks/use-buddy-quips";
+import { useVoiceRecorder } from "@/hooks/use-voice-recorder";
+import type { ExecutedActionChip } from "@/lib/ai/agent-tools";
+import {
+  CHAT_LANG_STORAGE_KEY,
+  CHAT_THEME_EVENT,
+  CHAT_THEME_STORAGE_KEY,
+  normalizeChatLanguage,
+  normalizeChatTheme,
+  type AuraChatTheme,
+} from "@/lib/ai/chat-i18n";
+import type { RagSource } from "@/lib/ai/rag";
+import {
+  type BuddyCommandAction,
+  detectBuddyImagePrompt,
+  executeClientAction,
+  normalizeExternalUrl,
+  openExternalUrl,
+  parseInstantClientAction,
+} from "@/lib/aura-actions";
+import type { LiveVoiceState } from "@/lib/gemini-live-client";
 import { cn } from "@/lib/utils/cn";
 
 export interface AuraCompanionProps {
@@ -26,10 +49,75 @@ export interface AuraCompanionProps {
 }
 
 const MODEL_URL = "/models/aura-companion.glb";
+
+function renderBuddyText(text: string, isUser: boolean): ReactNode {
+  const tokenRe = /(\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>)"]+)/g;
+  const parts = text.split(tokenRe);
+  if (parts.length <= 1) return text;
+  const linkClass = isUser
+    ? "underline decoration-white/70 underline-offset-2 hover:decoration-white cursor-pointer"
+    : "font-medium text-[var(--accent-primary)] no-underline underline-offset-2 hover:underline cursor-pointer";
+  return parts.map((part, idx) => {
+    const md = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
+    if (md) {
+      const safe = normalizeExternalUrl(md[2]!);
+      if (safe) {
+        return (
+          <a
+            key={idx}
+            href={safe}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => {
+              if (Capacitor.isNativePlatform()) {
+                e.preventDefault();
+                void openExternalUrl(safe);
+              }
+            }}
+            className={linkClass}
+          >
+            {md[1]}
+          </a>
+        );
+      }
+    }
+    if (/^https?:\/\/[^\s<>)"]+$/i.test(part)) {
+      let rawUrl = part;
+      let trailing = "";
+      while (/[.,;:!?'"\]]$/.test(rawUrl)) {
+        trailing = rawUrl.slice(-1) + trailing;
+        rawUrl = rawUrl.slice(0, -1);
+      }
+      const safe = normalizeExternalUrl(rawUrl);
+      if (safe) {
+        return (
+          <span key={idx}>
+            <a
+              href={safe}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                if (Capacitor.isNativePlatform()) {
+                  e.preventDefault();
+                  void openExternalUrl(safe);
+                }
+              }}
+              className={linkClass}
+            >
+              {rawUrl}
+            </a>
+            {trailing}
+          </span>
+        );
+      }
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
 const CHAT_STORAGE_KEY = "aura-buddy-chat-v1";
 const PREFS_STORAGE_KEY = "aura-buddy-prefs-v1";
 const MAX_SAVED_MESSAGES = 30;
-const SLEEP_AFTER_MS = 45_000;
+const SLEEP_AFTER_MS = 60_000;
 const SLEEP_FRAME_INTERVAL_MS = 84; // ~12fps while sleeping
 const PET_COOLDOWN_MS = 12_000;
 const BUBBLE_DURATION_MS = 5_500;
@@ -64,8 +152,12 @@ interface BuddyMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  actions?: ExecutedActionChip[];
+  sources?: RagSource[];
   streaming?: boolean;
 }
+
+type RespawnPhase = "none" | "falling_left" | "falling_right" | "waiting" | "dropping";
 
 const DEFAULT_PREFS: BuddyPrefs = {
   hidden: false,
@@ -74,157 +166,11 @@ const DEFAULT_PREFS: BuddyPrefs = {
   scale: 1,
 };
 
-const PAGE_GUIDES: Array<{ prefix: string; title: string; tip: string; next: string }> = [
-  {
-    prefix: "/dashboard",
-    title: "Dashboard",
-    tip: "Your command center for today's focus, streaks, vitals, and Year Garden.",
-    next: "Next best action: run Daily Brief or knock out your top priority card.",
-  },
-  {
-    prefix: "/ai",
-    title: "Aura AI",
-    tip: "Chat with full history, attach screenshots or PDFs with +, or describe an image to generate it.",
-    next: "Next best action: tap Generate image or ask Aura to summarize pending tasks.",
-  },
-  {
-    prefix: "/tasks",
-    title: "Tasks",
-    tip: "Plan unscheduled tasks by dragging them straight onto your Day timeline.",
-    next: "Next best action: time-block one high-impact task for the next hour.",
-  },
-  {
-    prefix: "/habits",
-    title: "Habits",
-    tip: "Track daily check-ins, inspect weak spots in the 7-Day Grid, and edit or delete under Manage.",
-    next: "Next best action: tick off one quick habit to keep your streak alive.",
-  },
-  {
-    prefix: "/calendar",
-    title: "Calendar",
-    tip: "Switch cleanly between Month, Week, Day, and Agenda to manage events and celebrations.",
-    next: "Next best action: review tomorrow's schedule before winding down.",
-  },
-  {
-    prefix: "/goals",
-    title: "Goals",
-    tip: "Filter by Active, On track, Behind, or Completed to focus where effort matters most.",
-    next: "Next best action: check one Behind goal and pick a single tiny step.",
-  },
-  {
-    prefix: "/finances",
-    title: "Finances",
-    tip: "Upload receipts or UPI screenshots from your gallery to auto-log expenses and view AI insights.",
-    next: "Next best action: log today's spending or review your top expense category.",
-  },
-  {
-    prefix: "/vision-board",
-    title: "Vision Board",
-    tip: "Curate photos and notes on your canvas, auto-fit layouts, and link clips directly to goals.",
-    next: "Next best action: pin one clear visual reminder for this month's focus.",
-  },
-  {
-    prefix: "/vision",
-    title: "Vision Board",
-    tip: "Curate photos and notes on your canvas, auto-fit layouts, and link clips directly to goals.",
-    next: "Next best action: pin one clear visual reminder for this month's focus.",
-  },
-  {
-    prefix: "/health",
-    title: "Health",
-    tip: "Log steps, water, and meals quickly—and use Set next to Steps to update your daily goal.",
-    next: "Next best action: log a glass of water right now.",
-  },
-  {
-    prefix: "/progress",
-    title: "Progress",
-    tip: "Switch Week, Month, or Year trends and open Monthly Wrap for an interactive story recap.",
-    next: "Next best action: peek at your Habit Matrix to celebrate consistency.",
-  },
-  {
-    prefix: "/year-garden",
-    title: "Year Garden",
-    tip: "Explore your year in 3D or 2D, tap any day to log progress, and allow Location for live weather.",
-    next: "Next best action: tap today's bed to inspect your streak.",
-  },
-  {
-    prefix: "/resources",
-    title: "Resources",
-    tip: "Store notes, links, and files in tidy folders so Aura AI can search them anytime.",
-    next: "Next best action: save any stray note into its folder.",
-  },
-  {
-    prefix: "/settings",
-    title: "Settings",
-    tip: "Customize your quiet-luxury palette, Location access, and native/web notifications.",
-    next: "Next best action: verify notifications are enabled for timely reminders.",
-  },
-];
-
-const ROUTE_QUIPS: Array<{ prefix: string; lines: string[] }> = [
-  { prefix: "/dashboard", lines: ["Ready to make today count?", "Pick one priority and start calm."] },
-  { prefix: "/ai", lines: ["Ooh, making something cool?", "Try describing an image to create!"] },
-  { prefix: "/tasks", lines: ["Knock out one task and I'll cheer!", "One focused block at a time."] },
-  { prefix: "/habits", lines: ["Streak check!", "Small reps compound fast."] },
-  { prefix: "/calendar", lines: ["Mapping out the week?", "Clear calendar, calm mind."] },
-  { prefix: "/goals", lines: ["Eyes on the big picture!", "Tiny steps move big goals."] },
-  { prefix: "/finances", lines: ["Watching those numbers!", "Snap a receipt to log it fast."] },
-  { prefix: "/vision", lines: ["Dream big, pin bigger!", "Keep what inspires you in sight."] },
-];
-
-const WORKSPACE_NUDGES = [
-  "Quick nudge: review your pending tasks?",
-  "Checked your habit streak today?",
-  "Logged today's expenses yet?",
-  "Need a hand organizing? Tap me!",
-];
-
-const PLAYFUL_LINES = [
-  "I'm just vibing down here.",
-  "Try dragging me up and dropping me!",
-  "Double-tap me for a happy wiggle.",
-  "You've got this!",
-];
-
 const DRAG_LINES = ["Whoa!", "Put me down!", "Hey, I'm floating!"];
 const DIZZY_LINES = ["Whoa... room is spinning...", "Hey! Careful!", "My pixels feel wavy..."];
 
 function pickRandom<T>(items: readonly T[]): T {
   return items[Math.floor(Math.random() * items.length)]!;
-}
-
-function getTimeLines(hour: number, name: string): string[] {
-  if (hour >= 23 || hour < 5) {
-    return [`Up late again, ${name}?`, "Night owl mode—remember to rest soon."];
-  }
-  if (hour < 12) {
-    return [`Good morning, ${name}! Let's build.`, "Fresh morning, clean slate."];
-  }
-  if (hour < 17) {
-    return [`Afternoon check-in, ${name}!`, "Halfway through—keep going."];
-  }
-  return [`Evening wind-down, ${name}?`, "Wrap up one last easy win."];
-}
-
-function pickContextualLine(pathname: string, name: string): string {
-  const route = ROUTE_QUIPS.find((r) => pathname.startsWith(r.prefix));
-  const pool = [
-    ...(route ? route.lines : []),
-    ...getTimeLines(new Date().getHours(), name),
-    ...WORKSPACE_NUDGES,
-    ...PLAYFUL_LINES,
-  ];
-  return pickRandom(pool);
-}
-
-function getGuideForPath(pathname: string) {
-  return (
-    PAGE_GUIDES.find((g) => pathname.startsWith(g.prefix)) ?? {
-      title: "Aura",
-      tip: "Use the sidebar or quick jumps below to move across your workspace, or ask me anything right here.",
-      next: "Next best action: open Tasks or Habits to plan your next 30 minutes.",
-    }
-  );
 }
 
 function damp(current: number, target: number, lambda: number, dt: number): number {
@@ -288,7 +234,12 @@ function readStoredMessages(): BuddyMessage[] {
           typeof (m as BuddyMessage).content === "string",
       )
       .slice(-MAX_SAVED_MESSAGES)
-      .map((m) => ({ id: m.id, role: m.role, content: m.content }));
+      .map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        ...(Array.isArray(m.sources) && m.sources.length > 0 ? { sources: m.sources } : {}),
+      }));
   } catch {
     return [];
   }
@@ -300,7 +251,12 @@ function saveStoredMessages(list: BuddyMessage[]): void {
     const trimmed = list
       .filter((m) => !m.streaming && m.content.trim().length > 0)
       .slice(-MAX_SAVED_MESSAGES)
-      .map(({ id, role, content }) => ({ id, role, content }));
+      .map(({ id, role, content, sources }) => ({
+        id,
+        role,
+        content,
+        ...(Array.isArray(sources) && sources.length > 0 ? { sources } : {}),
+      }));
     window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
     // Ignore storage errors.
@@ -331,13 +287,15 @@ function measureFloorBottomPx(pathname: string): number {
 
   if (pathname.startsWith("/ai")) {
     const composerForm =
-      document.querySelector<HTMLElement>('[data-ai-chat-shell] footer form') ??
+      document.querySelector<HTMLElement>("[data-aura-composer]") ??
+      document.querySelector<HTMLElement>("[data-ai-chat-shell] footer form") ??
       document.querySelector<HTMLElement>("footer form");
     if (composerForm) {
       const rect = composerForm.getBoundingClientRect();
-      if (rect.top > 80 && rect.top < window.innerHeight) {
+      if (rect.height > 0 && rect.top >= 0 && rect.top < window.innerHeight) {
         // Compensate for the small transparent margin below y=0 inside the WebGL canvas
-        // so the mascot's soles sit flush right on top of the composer pill.
+        // so the mascot's soles sit flush right on top edge of the composer card in both
+        // empty-chat (centered) and active-chat (bottom) states.
         return Math.max(0, Math.round(window.innerHeight - rect.top - (isMobile ? 5 : 6)));
       }
     }
@@ -358,33 +316,6 @@ function measureFloorBottomPx(pathname: string): number {
   }
 
   return -4;
-}
-
-function getStatusCaption(state: BuddyState, quietMode: boolean): string {
-  switch (state) {
-    case "walking":
-      return quietMode ? "Strolling · Quiet" : "Strolling around";
-    case "standing_up":
-      return "Getting up";
-    case "sitting_down":
-      return "Settling down";
-    case "resting":
-      return quietMode ? "Sitting · Quiet" : "Sitting calmly";
-    case "talking":
-      return "Listening";
-    case "sleeping":
-      return "Sleeping · zZz";
-    case "happy":
-      return "Feeling happy!";
-    case "dragging":
-      return "Whoa!";
-    case "falling":
-      return "Incoming!";
-    case "dizzy":
-      return "So dizzy...";
-    case "hidden":
-      return "Hidden";
-  }
 }
 
 interface ErrorBoundaryState {
@@ -425,6 +356,9 @@ class AuraCompanionErrorBoundary extends Component<
 }
 
 function AuraCompanionInner({ displayName }: AuraCompanionProps) {
+  const router = useRouter();
+  const { buddyName } = useBuddyName();
+  const { colorPreset: buddyColorPreset } = useBuddyColor();
   const pathname = usePathname() || "/dashboard";
   const isAiRoute = pathname.startsWith("/ai");
   const userName = displayName?.trim().split(/\s+/)[0] || "Sambhav";
@@ -443,11 +377,52 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
   const [dustBurst, setDustBurst] = useState<{ key: number; x: number } | null>(null);
 
   const [messages, setMessages] = useState<BuddyMessage[]>([]);
+  const [miniStatusLabel, setMiniStatusLabel] = useState<string>("Thinking...");
+  const [panelTheme, setPanelTheme] = useState<AuraChatTheme>("light");
+
+  useEffect(() => {
+    const syncTheme = () => {
+      try {
+        setPanelTheme(normalizeChatTheme(window.localStorage.getItem(CHAT_THEME_STORAGE_KEY)));
+      } catch {
+        // Ignore storage errors.
+      }
+    };
+    syncTheme();
+    const onCustom = (ev: Event) => {
+      const detail = (ev as CustomEvent<AuraChatTheme>).detail;
+      if (detail === "dark" || detail === "light") {
+        setPanelTheme(detail);
+      } else {
+        syncTheme();
+      }
+    };
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === CHAT_THEME_STORAGE_KEY) syncTheme();
+    };
+    window.addEventListener(CHAT_THEME_EVENT, onCustom);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(CHAT_THEME_EVENT, onCustom);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  const isPanelDark = panelTheme === "dark";
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [liveState, setLiveState] = useState<LiveVoiceState>("idle");
+  const [composerMenuOpen, setComposerMenuOpen] = useState(false);
+  const [aiThinking, setAiThinking] = useState(false);
+  const [jumpActive, setJumpActive] = useState(false);
+  const [earScratchActive, setEarScratchActive] = useState(false);
+  const [earScratchKey, setEarScratchKey] = useState(0);
+  const [respawnPhase, setRespawnPhase] = useState<RespawnPhase>("none");
+  const respawnPhaseRef = useRef<RespawnPhase>("none");
+  const respawnTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const { getSmartBuddyMessage } = useBuddyQuips(mounted && !prefs.hidden);
+  const getSmartMsgRef = useRef(getSmartBuddyMessage);
   const voiceRecorder = useVoiceRecorder();
-  const liveVoice = useGeminiLiveVoice();
+  const liveVoice = useAuraLive();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const actorRef = useRef<HTMLDivElement | null>(null);
@@ -456,7 +431,16 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
   const abortRef = useRef<AbortController | null>(null);
   const speechFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speechClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechRemainingRef = useRef<number>(BUBBLE_DURATION_MS);
+  const speechStartedAtRef = useRef<number>(0);
+  const speechHoveredRef = useRef<boolean>(false);
+  const firstGreetShownRef = useRef<boolean>(false);
+  const prevThinkingRef = useRef<boolean>(false);
+  const sleepyWarnedRef = useRef<boolean>(false);
   const proactiveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const jumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const earTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleEarTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const prefsRef = useRef<BuddyPrefs>(DEFAULT_PREFS);
   const pathnameRef = useRef(pathname);
@@ -464,6 +448,8 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
   const chatOpenRef = useRef(false);
   const lastHoverPetRef = useRef(0);
   const speechActiveRef = useRef(false);
+  const pausedByOverlayRef = useRef(false);
+  const awaitingImagePromptRef = useRef(false);
   const floorBottomRef = useRef(0);
   const loggedClipsRef = useRef(false);
 
@@ -556,11 +542,41 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     if (speechFadeTimerRef.current) clearTimeout(speechFadeTimerRef.current);
     if (speechClearTimerRef.current) clearTimeout(speechClearTimerRef.current);
     speechActiveRef.current = false;
+    speechHoveredRef.current = false;
     setSpeechVisible(false);
     speechClearTimerRef.current = setTimeout(() => {
       setSpeechText(null);
-    }, 240);
+    }, 220);
   }, []);
+
+  const scheduleSpeechFade = useCallback((durationMs: number) => {
+    if (speechFadeTimerRef.current) clearTimeout(speechFadeTimerRef.current);
+    speechRemainingRef.current = Math.max(400, durationMs);
+    speechStartedAtRef.current = performance.now();
+    speechFadeTimerRef.current = setTimeout(() => {
+      speechActiveRef.current = false;
+      speechHoveredRef.current = false;
+      setSpeechVisible(false);
+      speechClearTimerRef.current = setTimeout(() => setSpeechText(null), 220);
+    }, speechRemainingRef.current);
+  }, []);
+
+  const pauseSpeechTimer = useCallback(() => {
+    if (!speechActiveRef.current || speechHoveredRef.current) return;
+    speechHoveredRef.current = true;
+    if (speechFadeTimerRef.current) {
+      clearTimeout(speechFadeTimerRef.current);
+      speechFadeTimerRef.current = null;
+    }
+    const elapsed = performance.now() - speechStartedAtRef.current;
+    speechRemainingRef.current = Math.max(1200, speechRemainingRef.current - elapsed);
+  }, []);
+
+  const resumeSpeechTimer = useCallback(() => {
+    if (!speechActiveRef.current || !speechHoveredRef.current) return;
+    speechHoveredRef.current = false;
+    scheduleSpeechFade(speechRemainingRef.current);
+  }, [scheduleSpeechFade]);
 
   const showSpeech = useCallback(
     (text: string, durationMs = BUBBLE_DURATION_MS, switchToTalking = true) => {
@@ -568,6 +584,7 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       if (speechClearTimerRef.current) clearTimeout(speechClearTimerRef.current);
 
       speechActiveRef.current = true;
+      speechHoveredRef.current = false;
       setSpeechText(text);
       window.requestAnimationFrame(() => setSpeechVisible(true));
 
@@ -579,13 +596,9 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
         }
       }
 
-      speechFadeTimerRef.current = setTimeout(() => {
-        speechActiveRef.current = false;
-        setSpeechVisible(false);
-        speechClearTimerRef.current = setTimeout(() => setSpeechText(null), 260);
-      }, durationMs);
+      scheduleSpeechFade(durationMs);
     },
-    [commitState],
+    [commitState, scheduleSpeechFade],
   );
 
   const computePopoverLeft = useCallback(() => {
@@ -602,17 +615,146 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     setPopoverLeftPx(Math.round(clamped));
   }, []);
 
+  const clearRespawnTimers = useCallback(() => {
+    for (const tid of respawnTimersRef.current) {
+      clearTimeout(tid);
+    }
+    respawnTimersRef.current = [];
+  }, []);
+
+  const getComposerRect = useCallback((): DOMRect | null => {
+    if (typeof window === "undefined" || !pathnameRef.current.startsWith("/ai")) {
+      return null;
+    }
+    const el =
+      document.querySelector<HTMLElement>("[data-ai-chat-shell] footer form") ??
+      document.querySelector<HTMLElement>("footer form");
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 40 ? rect : null;
+  }, []);
+
+  const syncCenterOnComposer = useCallback(() => {
+    const rect = getComposerRect();
+    if (!rect || respawnPhaseRef.current !== "none" || dragRef.current.active) return;
+    const { w } = getActorDimensions(window.innerWidth, prefsRef.current.scale);
+    const center = machineRef.current.x + w / 2;
+    if (
+      machineRef.current.state !== "walking" &&
+      (center < rect.left + 8 || center > rect.right - 8)
+    ) {
+      const centeredX = Math.round(rect.left + rect.width / 2 - w / 2);
+      machineRef.current.x = centeredX;
+      machineRef.current.targetX = centeredX;
+    }
+  }, [getComposerRect]);
+
+  const startOffEdgeRespawn = useCallback(
+    (fellLeft: boolean) => {
+      clearRespawnTimers();
+      clearSpeech();
+      setChatOpen(false);
+      machineRef.current.vx = 0;
+      machineRef.current.vy = 0;
+      machineRef.current.peakLiftY = 0;
+
+      const phase: RespawnPhase = fellLeft ? "falling_left" : "falling_right";
+      respawnPhaseRef.current = phase;
+      setRespawnPhase(phase);
+
+      // Phase 1: Fall off bottom (~450ms) -> hide/pause for 1500ms before respawning.
+      const waitTimer = setTimeout(() => {
+        respawnPhaseRef.current = "waiting";
+        setRespawnPhase("waiting");
+
+        // Phase 2: Wait 1.5s, then respawn from above at the exact center of the composer bar.
+        const dropTimer = setTimeout(() => {
+          const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+          const { w } = getActorDimensions(vw, prefsRef.current.scale);
+          const rect = getComposerRect();
+          const centeredX = rect
+            ? Math.round(rect.left + rect.width / 2 - w / 2)
+            : Math.round(vw / 2 - w / 2);
+
+          machineRef.current.x = centeredX;
+          machineRef.current.targetX = centeredX;
+          machineRef.current.liftY = 0;
+          machineRef.current.vx = 0;
+          machineRef.current.vy = 0;
+          machineRef.current.facing = 1;
+          machineRef.current.lastInteractionAt = performance.now();
+
+          respawnPhaseRef.current = "dropping";
+          setRespawnPhase("dropping");
+
+          // Phase 3: Finish bouncy landing (~560ms), trigger dust puff + speech bubble.
+          const landTimer = setTimeout(() => {
+            respawnPhaseRef.current = "none";
+            setRespawnPhase("none");
+            commitState("resting", performance.now());
+            updatePrefs({ lastX: centeredX });
+            setDustBurst((prev) => ({
+              key: (prev?.key ?? 0) + 1,
+              x: Math.round(centeredX + w / 2),
+            }));
+            if (!prefsRef.current.quietMode && !chatOpenRef.current) {
+              showSpeech(
+                getSmartMsgRef.current("ledge_fall", {
+                  pathname: pathnameRef.current,
+                  name: userNameRef.current,
+                }),
+                4200,
+                true,
+              );
+            }
+          }, 560);
+          respawnTimersRef.current.push(landTimer);
+        }, 1500);
+        respawnTimersRef.current.push(dropTimer);
+      }, 450);
+      respawnTimersRef.current.push(waitTimer);
+    },
+    [clearRespawnTimers, clearSpeech, commitState, getComposerRect, showSpeech, updatePrefs],
+  );
+
+  const triggerJump = useCallback(() => {
+    setEarScratchActive(false);
+    setJumpActive(false);
+    if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+    // Restart CSS hop on the next animation frame without remounting the WebGL canvas.
+    window.requestAnimationFrame(() => {
+      setJumpActive(true);
+      jumpTimerRef.current = setTimeout(() => {
+        setJumpActive(false);
+      }, 640);
+    });
+  }, []);
+
+  const triggerEarScratch = useCallback(() => {
+    setEarScratchKey((k) => k + 1);
+    setEarScratchActive(false);
+    if (earTimerRef.current) clearTimeout(earTimerRef.current);
+    window.requestAnimationFrame(() => {
+      setEarScratchActive(true);
+      earTimerRef.current = setTimeout(() => {
+        setEarScratchActive(false);
+      }, 1500);
+    });
+  }, []);
+
   const wakeBuddy = useCallback(
     (holdRestMs = 7000) => {
       const now = performance.now();
+      sleepyWarnedRef.current = false;
       machineRef.current.forceSleep = false;
       machineRef.current.lastInteractionAt = now;
       if (machineRef.current.state === "sleeping") {
         machineRef.current.stateUntil = now + holdRestMs;
         commitState("resting", now);
+        triggerJump();
       }
     },
-    [commitState],
+    [commitState, triggerJump],
   );
 
   const triggerHappyPet = useCallback(
@@ -624,11 +766,12 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       machineRef.current.stateUntil = now + 3500;
       commitState("happy", now);
       setPetBurstKey((k) => k + 1);
+      triggerJump();
       if (sayLine && !chatOpenRef.current && !prefsRef.current.quietMode) {
         showSpeech("Hehe!", 2600, false);
       }
     },
-    [commitState, showSpeech],
+    [commitState, showSpeech, triggerJump],
   );
 
   useEffect(() => {
@@ -654,16 +797,92 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     const prev = pathnameRef.current;
     pathnameRef.current = pathname;
 
-    const syncFloor = () => {
-      const px = measureFloorBottomPx(pathnameRef.current);
-      floorBottomRef.current = px;
-      setFloorBottomPx(px);
+    const applyFloorDom = (px: number) => {
+      const clamped = Math.max(0, px);
+      if (actorRef.current) {
+        actorRef.current.style.bottom = `${clamped}px`;
+      }
+      if (shadowRef.current) {
+        shadowRef.current.style.bottom = `${Math.max(0, clamped + 2)}px`;
+      }
     };
 
+    const syncFloor = () => {
+      const px = measureFloorBottomPx(pathnameRef.current);
+      applyFloorDom(px);
+      if (Math.abs(px - floorBottomRef.current) >= 1) {
+        floorBottomRef.current = px;
+        setFloorBottomPx(px);
+      }
+      syncCenterOnComposer();
+    };
+
+    // Sync immediately before waiting for timeouts so the buddy never starts below the empty-state composer.
+    syncFloor();
     const t1 = window.setTimeout(syncFloor, 40);
     const t2 = window.setTimeout(syncFloor, 260);
     const t3 = window.setTimeout(syncFloor, 650);
     window.addEventListener("resize", syncFloor);
+    window.addEventListener("aura:composer-resize", syncFloor);
+
+    // Observe /ai composer height AND vertical position continuously (e.g. empty -> active chat,
+    // Preview Drawer open/close/resize, attachment expand/collapse) so the buddy never floats in mid-air.
+    let composerObserver: ResizeObserver | null = null;
+    let footerMutationObserver: MutationObserver | null = null;
+    let footerEl: HTMLElement | null = null;
+    let pollRaf = 0;
+
+    const onFooterTransitionEnd = () => {
+      syncFloor();
+    };
+
+    if (pathname.startsWith("/ai")) {
+      const formEl =
+        document.querySelector<HTMLElement>("[data-aura-composer]") ??
+        document.querySelector<HTMLElement>("[data-ai-chat-shell] footer form") ??
+        document.querySelector<HTMLElement>("footer form");
+      footerEl =
+        document.querySelector<HTMLElement>("[data-ai-chat-shell] footer") ??
+        document.querySelector<HTMLElement>("footer");
+
+      if (typeof ResizeObserver !== "undefined") {
+        composerObserver = new ResizeObserver(() => {
+          syncFloor();
+        });
+        if (formEl) composerObserver.observe(formEl);
+        if (footerEl) composerObserver.observe(footerEl);
+      }
+
+      if (footerEl && typeof MutationObserver !== "undefined") {
+        footerMutationObserver = new MutationObserver(() => {
+          syncFloor();
+        });
+        footerMutationObserver.observe(footerEl, {
+          attributes: true,
+          attributeFilter: ["class", "style"],
+        });
+      }
+
+      if (footerEl) {
+        footerEl.addEventListener("transitionend", onFooterTransitionEnd);
+      }
+
+      // Frame-locked DOM sync loop so the buddy rides flush on the top border of the composer box
+      // with zero lag across empty-chat, active-chat, and Preview Drawer transitions.
+      const tickFloor = () => {
+        if (pathnameRef.current.startsWith("/ai")) {
+          const px = measureFloorBottomPx(pathnameRef.current);
+          applyFloorDom(px);
+          if (Math.abs(px - floorBottomRef.current) >= 1) {
+            floorBottomRef.current = px;
+            setFloorBottomPx(px);
+            syncCenterOnComposer();
+          }
+          pollRaf = window.requestAnimationFrame(tickFloor);
+        }
+      };
+      pollRaf = window.requestAnimationFrame(tickFloor);
+    }
 
     if (prev !== pathname && mounted) {
       const now = performance.now();
@@ -678,9 +897,22 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       window.clearTimeout(t3);
+      if (pollRaf) window.cancelAnimationFrame(pollRaf);
       window.removeEventListener("resize", syncFloor);
+      window.removeEventListener("aura:composer-resize", syncFloor);
+      footerEl?.removeEventListener("transitionend", onFooterTransitionEnd);
+      composerObserver?.disconnect();
+      footerMutationObserver?.disconnect();
     };
-  }, [pathname, mounted]);
+  }, [pathname, mounted, syncCenterOnComposer]);
+
+  useEffect(() => {
+    getSmartMsgRef.current = getSmartBuddyMessage;
+  }, [getSmartBuddyMessage]);
+
+  useEffect(() => {
+    pausedByOverlayRef.current = aiThinking || sending || speechVisible;
+  }, [aiThinking, sending, speechVisible]);
 
   useEffect(() => {
     const onCelebrate = () => {
@@ -700,13 +932,208 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
         }
       }
     };
+    const onBuddyCommand = (ev: Event) => {
+      const action = (ev as CustomEvent<{ action?: BuddyCommandAction }>).detail?.action;
+      if (!action) return;
+      const now = performance.now();
+      const m = machineRef.current;
+
+      if (prefsRef.current.hidden) {
+        updatePrefs({ hidden: false });
+      }
+      m.forceSleep = false;
+      m.lastInteractionAt = now;
+
+      switch (action) {
+        case "walk": {
+          const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+          const { w } = getActorDimensions(vw, prefsRef.current.scale);
+          const { minX, maxX } = getSafeBounds(vw, w);
+          m.targetX = m.x - minX > maxX - m.x ? minX + 16 : maxX - 16;
+          m.facing = m.targetX >= m.x ? 1 : -1;
+          m.talkUntil = 0;
+          commitState("standing_up", now);
+          if (!prefsRef.current.quietMode && !chatOpenRef.current) {
+            showSpeech("Going for a stroll!", 2600, false);
+          }
+          break;
+        }
+        case "sit":
+        case "idle":
+          m.talkUntil = 0;
+          m.stateUntil = now + 12_000;
+          commitState("sitting_down", now);
+          break;
+        case "wave":
+          triggerHappyPet(true);
+          break;
+        case "jump":
+          m.talkUntil = 0;
+          triggerJump();
+          if (!prefsRef.current.quietMode && !chatOpenRef.current) {
+            showSpeech("Boing!", 1600, false);
+          }
+          break;
+        case "sleep":
+          m.talkUntil = 0;
+          m.forceSleep = true;
+          clearSpeech();
+          commitState("sleeping", now);
+          break;
+        case "dizzy":
+          m.talkUntil = 0;
+          commitState("dizzy", now);
+          if (!prefsRef.current.quietMode && !chatOpenRef.current) {
+            showSpeech(pickRandom(DIZZY_LINES), DIZZY_MS, false);
+          }
+          break;
+      }
+    };
+    const onComposerMenu = (e: Event) => {
+      const custom = e as CustomEvent<{ open?: boolean }>;
+      setComposerMenuOpen(Boolean(custom.detail?.open));
+    };
+    const onAiThinking = (e: Event) => {
+      const custom = e as CustomEvent<{ thinking?: boolean }>;
+      const active = Boolean(custom.detail?.thinking);
+      const wasThinking = prevThinkingRef.current;
+      prevThinkingRef.current = active;
+      setAiThinking(active);
+      if (active) {
+        sleepyWarnedRef.current = false;
+        machineRef.current.forceSleep = false;
+        machineRef.current.lastInteractionAt = performance.now();
+        if (machineRef.current.state === "sleeping") {
+          commitState("resting");
+        }
+      } else if (
+        wasThinking &&
+        !prefsRef.current.hidden &&
+        !prefsRef.current.quietMode &&
+        !chatOpenRef.current &&
+        !dragRef.current.active
+      ) {
+        showSpeech(
+          getSmartMsgRef.current("reply_done", {
+            pathname: pathnameRef.current,
+            name: userNameRef.current,
+          }),
+          4200,
+          true,
+        );
+      }
+    };
+    const onBuddyColorReact = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (typeof detail !== "string") return;
+      if (
+        !prefsRef.current.hidden &&
+        !prefsRef.current.quietMode &&
+        !chatOpenRef.current
+      ) {
+        const preset = getBuddyColorPreset(normalizeBuddyColor(detail));
+        showSpeech(
+          getSmartMsgRef.current("color_change", {
+            pathname: pathnameRef.current,
+            name: userNameRef.current,
+            colorName: preset.label,
+          }),
+          4200,
+          true,
+        );
+      }
+    };
+    const onAnyKey = () => {
+      sleepyWarnedRef.current = false;
+      if (machineRef.current.state === "sleeping") {
+        wakeBuddy();
+      } else {
+        machineRef.current.lastInteractionAt = performance.now();
+      }
+    };
+    const onBuddyWalkAction = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          action?: "walk" | "stop";
+          direction?: "auto" | "left" | "right";
+        }>
+      ).detail;
+      if (!detail?.action) return;
+      const now = performance.now();
+      const m = machineRef.current;
+
+      if (prefsRef.current.hidden) {
+        updatePrefs({ hidden: false });
+      }
+      m.forceSleep = false;
+      m.lastInteractionAt = now;
+      m.talkUntil = 0;
+
+      if (detail.action === "stop") {
+        m.targetX = m.x;
+        m.facing = 1;
+        m.stateUntil = now + 12_000;
+        commitState("resting", now);
+        return;
+      }
+
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+      const { w } = getActorDimensions(vw, prefsRef.current.scale);
+      const fallback = getSafeBounds(vw, w);
+      let minWalkX = fallback.minX;
+      let maxWalkX = fallback.maxX;
+
+      if (pathnameRef.current.startsWith("/ai")) {
+        const composerForm =
+          document.querySelector<HTMLElement>("[data-ai-chat-shell] footer form") ??
+          document.querySelector<HTMLElement>("footer form");
+        if (composerForm) {
+          const rect = composerForm.getBoundingClientRect();
+          if (rect.width > w + 40) {
+            minWalkX = Math.max(fallback.minX, Math.round(rect.left + 16));
+            maxWalkX = Math.min(fallback.maxX, Math.round(rect.right - w - 16));
+          }
+        }
+      }
+
+      const dir = detail.direction ?? "auto";
+      if (dir === "left") {
+        m.targetX = minWalkX;
+      } else if (dir === "right") {
+        m.targetX = maxWalkX;
+      } else {
+        // Auto: stroll toward the opposite side so movement is always clearly visible.
+        const distLeft = Math.abs(m.x - minWalkX);
+        const distRight = Math.abs(maxWalkX - m.x);
+        m.targetX = distLeft > distRight ? minWalkX : maxWalkX;
+      }
+
+      if (Math.abs(m.targetX - m.x) < 12) {
+        m.targetX = dir === "left" ? minWalkX : dir === "right" ? maxWalkX : (m.x <= (minWalkX + maxWalkX) / 2 ? maxWalkX : minWalkX);
+      }
+
+      m.facing = m.targetX >= m.x ? 1 : -1;
+      commitState("walking", now);
+    };
     window.addEventListener("aura:celebrate", onCelebrate);
     window.addEventListener("aura:live-state", onLiveState);
+    window.addEventListener("aura:buddy-command", onBuddyCommand);
+    window.addEventListener("aura-buddy-action", onBuddyWalkAction);
+    window.addEventListener("aura-buddy-color-change", onBuddyColorReact);
+    window.addEventListener("aura:composer-menu", onComposerMenu);
+    window.addEventListener("aura:ai-thinking", onAiThinking);
+    window.addEventListener("keydown", onAnyKey, { passive: true });
     return () => {
       window.removeEventListener("aura:celebrate", onCelebrate);
       window.removeEventListener("aura:live-state", onLiveState);
+      window.removeEventListener("aura:buddy-command", onBuddyCommand);
+      window.removeEventListener("aura-buddy-action", onBuddyWalkAction);
+      window.removeEventListener("aura-buddy-color-change", onBuddyColorReact);
+      window.removeEventListener("aura:composer-menu", onComposerMenu);
+      window.removeEventListener("aura:ai-thinking", onAiThinking);
+      window.removeEventListener("keydown", onAnyKey);
     };
-  }, [triggerHappyPet, commitState]);
+  }, [triggerHappyPet, triggerJump, wakeBuddy, commitState, clearSpeech, showSpeech, updatePrefs]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -730,9 +1157,13 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       if (speechFadeTimerRef.current) clearTimeout(speechFadeTimerRef.current);
       if (speechClearTimerRef.current) clearTimeout(speechClearTimerRef.current);
       if (proactiveTimerRef.current) clearTimeout(proactiveTimerRef.current);
+      if (jumpTimerRef.current) clearTimeout(jumpTimerRef.current);
+      if (earTimerRef.current) clearTimeout(earTimerRef.current);
+      if (idleEarTimerRef.current) clearTimeout(idleEarTimerRef.current);
+      clearRespawnTimers();
       abortRef.current?.abort();
     };
-  }, []);
+  }, [clearRespawnTimers]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -754,12 +1185,38 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [chatOpen]);
 
-  // Rate-limited autonomous contextual speech (every 35–60s).
+  // First time-of-day greeting once per mount (~2.2s after landing).
+  useEffect(() => {
+    if (!mounted || prefs.hidden || prefs.quietMode || firstGreetShownRef.current) return;
+    const greetTimer = window.setTimeout(() => {
+      if (
+        firstGreetShownRef.current ||
+        document.hidden ||
+        chatOpenRef.current ||
+        dragRef.current.active ||
+        pausedByOverlayRef.current
+      ) {
+        return;
+      }
+      firstGreetShownRef.current = true;
+      showSpeech(
+        getSmartMsgRef.current("greeting", {
+          pathname: pathnameRef.current,
+          name: userNameRef.current,
+        }),
+        5200,
+        true,
+      );
+    }, 2200);
+    return () => window.clearTimeout(greetTimer);
+  }, [mounted, prefs.hidden, prefs.quietMode, showSpeech]);
+
+  // Personalized autonomous speech driven by real Aura user data (every 30–50s).
   useEffect(() => {
     if (!mounted || prefs.hidden || prefs.quietMode) return;
 
     const scheduleNext = () => {
-      const delay = 35_000 + Math.random() * 25_000;
+      const delay = 30_000 + Math.random() * 20_000;
       proactiveTimerRef.current = setTimeout(() => {
         const m = machineRef.current;
         if (
@@ -768,10 +1225,16 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           !prefsRef.current.quietMode &&
           !chatOpenRef.current &&
           !dragRef.current.active &&
+          !pausedByOverlayRef.current &&
           !speechActiveRef.current &&
           (m.state === "resting" || m.state === "walking")
         ) {
-          showSpeech(pickContextualLine(pathnameRef.current, userNameRef.current));
+          showSpeech(
+            getSmartMsgRef.current("idle", {
+              pathname: pathnameRef.current,
+              name: userNameRef.current,
+            }),
+          );
         }
         scheduleNext();
       }, delay);
@@ -782,6 +1245,33 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       if (proactiveTimerRef.current) clearTimeout(proactiveTimerRef.current);
     };
   }, [mounted, prefs.hidden, prefs.quietMode, showSpeech]);
+
+  // Cozy random ear-scratch animation during calm idle moments (every 20–30s).
+  useEffect(() => {
+    if (!mounted || prefs.hidden) return;
+
+    const scheduleEarScratch = () => {
+      const delay = 20_000 + Math.random() * 10_000;
+      idleEarTimerRef.current = setTimeout(() => {
+        const m = machineRef.current;
+        if (
+          !document.hidden &&
+          !chatOpenRef.current &&
+          !dragRef.current.active &&
+          !speechActiveRef.current &&
+          m.state === "resting"
+        ) {
+          triggerEarScratch();
+        }
+        scheduleEarScratch();
+      }, delay);
+    };
+
+    scheduleEarScratch();
+    return () => {
+      if (idleEarTimerRef.current) clearTimeout(idleEarTimerRef.current);
+    };
+  }, [mounted, prefs.hidden, triggerEarScratch]);
 
   // Three.js loader, bone animation crossfading, gravity physics & grounded procedural animation.
   useEffect(() => {
@@ -1008,7 +1498,7 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
             if (gltf.animations && gltf.animations.length > 0) {
               mixer = new THREE.AnimationMixer(model);
               const walkClip =
-                gltf.animations.find((c) => /walk/i.test(c.name)) ??
+                gltf.animations.find((c) => /walk|run|locomotion/i.test(c.name)) ??
                 gltf.animations[0]!;
               const idleClip =
                 gltf.animations.find((c) => /idle|sit|rest|stand|breathe/i.test(c.name)) ??
@@ -1039,7 +1529,14 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
         const handleResize = () => {
           applyCanvasSize();
           const { w } = getActorDimensions(window.innerWidth, prefsRef.current.scale);
-          const { minX, maxX } = getSafeBounds(window.innerWidth, w);
+          const safeBounds = getSafeBounds(window.innerWidth, w);
+          const composerBounds = getComposerRect();
+          const minX = composerBounds
+            ? Math.round(composerBounds.left + 4)
+            : safeBounds.minX;
+          const maxX = composerBounds
+            ? Math.max(minX, Math.round(composerBounds.right - w - 4))
+            : safeBounds.maxX;
           machineRef.current.x = Math.min(Math.max(machineRef.current.x, minX), maxX);
           machineRef.current.targetX = Math.min(
             Math.max(machineRef.current.targetX, minX),
@@ -1070,7 +1567,16 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           }
 
           const { w: elW } = getActorDimensions(window.innerWidth, prefsRef.current.scale);
-          const { minX, maxX } = getSafeBounds(window.innerWidth, elW);
+          const safeBounds = getSafeBounds(window.innerWidth, elW);
+          const composerBounds = getComposerRect();
+          // Strictly clamp autonomous patrol along the top border of the composer box on /ai
+          // so the Buddy turns around cleanly at the corners instead of walking off into mid-air.
+          const minX = composerBounds
+            ? Math.round(composerBounds.left + 4)
+            : safeBounds.minX;
+          const maxX = composerBounds
+            ? Math.max(minX, Math.round(composerBounds.right - elW - 4))
+            : safeBounds.maxX;
           const isMobile = window.innerWidth < 768;
           const elapsed = now - m.stateEnteredAt;
 
@@ -1088,6 +1594,24 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
             commitState("happy", now);
           } else if (chatOpenRef.current || now < m.talkUntil) {
             commitState("talking", now);
+          } else if (
+            !sleepyWarnedRef.current &&
+            !prefsRef.current.quietMode &&
+            !chatOpenRef.current &&
+            !pausedByOverlayRef.current &&
+            now - m.lastInteractionAt > SLEEP_AFTER_MS - 4_800 &&
+            now - m.lastInteractionAt <= SLEEP_AFTER_MS &&
+            m.state !== "sleeping"
+          ) {
+            sleepyWarnedRef.current = true;
+            showSpeech(
+              getSmartMsgRef.current("sleepy", {
+                pathname: pathnameRef.current,
+                name: userNameRef.current,
+              }),
+              4200,
+              false,
+            );
           } else if (m.forceSleep || now - m.lastInteractionAt > SLEEP_AFTER_MS) {
             if (m.state !== "sleeping") commitState("sleeping", now);
           } else if (prefersReducedMotion || maxX - minX <= 48) {
@@ -1157,7 +1681,14 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
                   m.peakLiftY = 0;
                   commitState("dizzy", now);
                   if (!prefsRef.current.quietMode && !chatOpenRef.current) {
-                    showSpeech(pickRandom(DIZZY_LINES), DIZZY_MS, false);
+                    showSpeech(
+                      getSmartMsgRef.current("ledge_fall", {
+                        pathname: pathnameRef.current,
+                        name: userNameRef.current,
+                      }),
+                      DIZZY_MS,
+                      true,
+                    );
                   }
                 } else {
                   m.peakLiftY = 0;
@@ -1166,25 +1697,34 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
               }
             }
           } else if (m.state === "walking") {
-            // Ramp horizontal speed smoothly up from 0 right after standing up so it never slides seated.
-            const ramp = Math.min(1, elapsed / 350);
-            const easedRamp = ramp * ramp * (3 - 2 * ramp);
-            const speed = (isMobile ? 36 : 50) * easedRamp;
-            const diff = m.targetX - m.x;
-            if (Math.abs(diff) <= speed * dt + 1.5 && ramp >= 0.35) {
-              m.x = m.targetX;
-              commitState("sitting_down", now);
-              updatePrefs({ lastX: Math.round(m.x) });
+            // Automatically pause walking while dragging, thinking, or speaking.
+            if (dragRef.current.active || pausedByOverlayRef.current) {
+              // Hold position cleanly until overlay clears.
             } else {
-              m.x += Math.sign(diff) * speed * dt;
-              m.facing = diff >= 0 ? 1 : -1;
+              const ramp = Math.min(1, elapsed / 260);
+              const easedRamp = ramp * ramp * (3 - 2 * ramp);
+              const speed = (isMobile ? 58 : 78) * easedRamp;
+              const diff = m.targetX - m.x;
+              if (Math.abs(diff) <= speed * dt + 1.5 && ramp >= 0.25) {
+                m.x = m.targetX;
+                commitState("sitting_down", now);
+                updatePrefs({ lastX: Math.round(m.x) });
+              } else {
+                m.x += Math.sign(diff) * speed * dt;
+                m.facing = diff >= 0 ? 1 : -1;
+              }
             }
           } else if (!dragRef.current.active && m.liftY > 0) {
             m.liftY = damp(m.liftY, 0, 10, dt);
             if (m.liftY < 0.5) m.liftY = 0;
           }
 
-          m.x = Math.min(Math.max(m.x, minX), maxX);
+          if (respawnPhaseRef.current === "none") {
+            // Clamp X only when resting/walking normally (allow free off-bar drag!).
+            if (!dragRef.current.active) {
+              m.x = Math.min(Math.max(m.x, minX), maxX);
+            }
+          }
 
           // Apply screen-space X and liftY directly via GPU transform (zero React re-renders).
           if (actorRef.current) {
@@ -1629,11 +2169,13 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       window.cancelAnimationFrame(rafId);
       cleanupThree?.();
     };
-  }, [mounted, prefs.hidden, prefs.scale, commitState, computePopoverLeft, showSpeech, updatePrefs]);
+  }, [mounted, prefs.hidden, prefs.scale, commitState, computePopoverLeft, getComposerRect, showSpeech, updatePrefs]);
 
   // --- 2D Drag, Gravity Release, Click & Pet Handlers ---
   const handlePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
+    // Lock dragging while the off-bar fall/respawn sequence is active.
+    if (respawnPhaseRef.current !== "none") return;
     const now = performance.now();
     wakeBuddy();
     machineRef.current.vx = 0;
@@ -1681,10 +2223,13 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       d.lastTime = now;
 
       const { w } = getActorDimensions(window.innerWidth, prefsRef.current.scale);
+      const isOnAi = pathnameRef.current.startsWith("/ai");
       const { minX, maxX } = getSafeBounds(window.innerWidth, w);
+      const dragMinX = isOnAi ? Math.round(-w * 0.45) : minX;
+      const dragMaxX = isOnAi ? Math.round(window.innerWidth - w * 0.55) : maxX;
       const maxLift = Math.max(180, window.innerHeight * 0.62);
 
-      machineRef.current.x = Math.min(Math.max(d.startRoamX + dx, minX), maxX);
+      machineRef.current.x = Math.min(Math.max(d.startRoamX + dx, dragMinX), dragMaxX);
       machineRef.current.liftY = Math.min(Math.max(d.startLiftY + dy, 0), maxLift);
       machineRef.current.peakLiftY = Math.max(
         machineRef.current.peakLiftY,
@@ -1716,8 +2261,24 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     machineRef.current.lastInteractionAt = now;
 
     if (wasDragged) {
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+      const { w } = getActorDimensions(vw, prefsRef.current.scale);
+      const composerRect = getComposerRect();
+      const buddyCenterX = machineRef.current.x + w / 2;
+
+      // Dropped outside left or right edge of the "Ask Aura anything..." bar ->
+      // fall off bottom -> wait 1s -> drop from above onto exact bar center!
+      if (
+        composerRect &&
+        (buddyCenterX < composerRect.left || buddyCenterX > composerRect.right)
+      ) {
+        const fellLeft = buddyCenterX < composerRect.left;
+        startOffEdgeRespawn(fellLeft);
+        return;
+      }
+
       if (machineRef.current.liftY > 10) {
-        // Real gravity drop!
+        // Real gravity drop onto the top edge of the composer bar!
         machineRef.current.vx = releaseVx * 0.55;
         machineRef.current.vy = releaseVy * 0.35;
         commitState("falling", now);
@@ -1727,6 +2288,7 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
         machineRef.current.vx = 0;
         machineRef.current.vy = 0;
         machineRef.current.peakLiftY = 0;
+        triggerJump();
         commitState("sitting_down", now);
         updatePrefs({ lastX: Math.round(machineRef.current.x) });
       }
@@ -1734,12 +2296,30 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     }
 
     if (e.detail >= 2) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const tappedTop = rect.height > 0 && e.clientY - rect.top < rect.height * 0.38;
     clearSpeech();
+    if (tappedTop && !chatOpenRef.current) {
+      triggerEarScratch();
+      return;
+    }
     setPetBurstKey((k) => k + 1);
+    triggerJump();
     machineRef.current.happyUntil = now + 700;
     commitState("happy", now);
     computePopoverLeft();
+    const opening = !chatOpenRef.current;
     setChatOpen((open) => !open);
+    if (!opening && !prefsRef.current.quietMode) {
+      showSpeech(
+        getSmartMsgRef.current("tap", {
+          pathname: pathnameRef.current,
+          name: userNameRef.current,
+        }),
+        4200,
+        true,
+      );
+    }
   };
 
   const handlePointerEnter = () => {
@@ -1764,13 +2344,6 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     triggerHappyPet(true);
   };
 
-  const handleHide = () => {
-    clearSpeech();
-    setChatOpen(false);
-    commitState("hidden");
-    updatePrefs({ hidden: true });
-  };
-
   const handleSummon = () => {
     const now = performance.now();
     machineRef.current.forceSleep = false;
@@ -1778,32 +2351,6 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     machineRef.current.stateUntil = now + 7000;
     commitState("resting", now);
     updatePrefs({ hidden: false });
-  };
-
-  const handleSleepNow = () => {
-    clearSpeech();
-    setChatOpen(false);
-    machineRef.current.forceSleep = true;
-    commitState("sleeping");
-  };
-
-  const handleToggleQuietMode = () => {
-    const next = !prefsRef.current.quietMode;
-    if (next) clearSpeech();
-    updatePrefs({ quietMode: next });
-  };
-
-  const handleGuideThisPage = () => {
-    wakeBuddy();
-    const guide = getGuideForPath(pathname);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: makeBuddyId("a"),
-        role: "assistant",
-        content: `${guide.title}: ${guide.tip}\n\n${guide.next}`,
-      },
-    ]);
   };
 
   const handleBuddyToggleMic = async () => {
@@ -1879,6 +2426,99 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
     if (!trimmed || sending) return;
 
     wakeBuddy();
+
+    // Instant client-side execution for navigation, buddy animations, theme, incognito, rename.
+    const instant = parseInstantClientAction(trimmed);
+    if (instant) {
+      awaitingImagePromptRef.current = false;
+      executeClientAction(instant.action, {
+        pushRoute: (route) => {
+          setChatOpen(false);
+          router.push(route);
+        },
+      });
+      setMessages((prev) => [
+        ...prev,
+        { id: makeBuddyId("u"), role: "user", content: trimmed },
+        {
+          id: makeBuddyId("a"),
+          role: "assistant",
+          content: instant.reply,
+          actions: [instant.chip],
+        },
+      ]);
+      setInput("");
+      return;
+    }
+
+    // Intercept image-generation requests & follow-ups -> hand off to main Aura AI chat.
+    const imageIntent = detectBuddyImagePrompt(
+      trimmed,
+      awaitingImagePromptRef.current,
+    );
+    if (imageIntent) {
+      setInput("");
+      if (imageIntent.kind === "ask_subject") {
+        awaitingImagePromptRef.current = true;
+        setMessages((prev) => [
+          ...prev,
+          { id: makeBuddyId("u"), role: "user", content: trimmed },
+          { id: makeBuddyId("a"), role: "assistant", content: imageIntent.reply },
+        ]);
+        return;
+      }
+
+      awaitingImagePromptRef.current = false;
+      if (imageIntent.kind === "cancel") {
+        setMessages((prev) => [
+          ...prev,
+          { id: makeBuddyId("u"), role: "user", content: trimmed },
+          { id: makeBuddyId("a"), role: "assistant", content: imageIntent.reply },
+        ]);
+        return;
+      }
+
+      const fullPrompt = imageIntent.prompt;
+      const isOnAiRoute = pathnameRef.current.startsWith("/ai");
+      setMessages((prev) => [
+        ...prev,
+        { id: makeBuddyId("u"), role: "user", content: trimmed },
+        {
+          id: makeBuddyId("a"),
+          role: "assistant",
+          content: "Creating that in Aura AI now!",
+          actions: [
+            {
+              id: makeBuddyId("a"),
+              label: "Image → Aura AI",
+              module: "tasks",
+              href: "/ai",
+            },
+          ],
+        },
+      ]);
+      setChatOpen(false);
+
+      if (isOnAiRoute) {
+        window.dispatchEvent(
+          new CustomEvent("aura-send-to-main-chat", {
+            detail: { prompt: fullPrompt, autoSubmit: true, mode: "image" },
+          }),
+        );
+      } else {
+        try {
+          window.sessionStorage.setItem(
+            "aura-pending-main-chat-v1",
+            JSON.stringify({ prompt: fullPrompt, autoSubmit: true, mode: "image" }),
+          );
+        } catch {
+          // Ignore storage errors.
+        }
+        router.push("/ai");
+      }
+      return;
+    }
+
     const history = messages
       .filter((m) => !m.streaming && m.content.trim().length > 0)
       .slice(-12)
@@ -1893,28 +2533,43 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       { id: assistantId, role: "assistant", content: "", streaming: true },
     ]);
     setInput("");
+    setMiniStatusLabel("Thinking...");
     setSending(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
 
     try {
+      let activeLang = "auto";
+      try {
+        activeLang = normalizeChatLanguage(window.localStorage.getItem(CHAT_LANG_STORAGE_KEY));
+      } catch {
+        activeLang = "auto";
+      }
+
       const res = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
-        body: JSON.stringify({ message: trimmed, history }),
+        body: JSON.stringify({
+          message: trimmed,
+          history,
+          buddyName,
+          language: activeLang,
+          clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+        }),
       });
 
       if (!res.ok || !res.body) {
         const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errJson.error || "Aura Buddy couldn't reply right now.");
+        throw new Error(errJson.error || `${buddyName} couldn't reply right now.`);
       }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
       let accumulated = "";
+      let finalSources: RagSource[] = [];
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1927,12 +2582,55 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           const line = rawLine.trim();
           if (!line) continue;
           try {
-            const ev = JSON.parse(line) as { type?: string; text?: string; error?: string };
-            if (ev.type === "delta" && ev.text) {
+            const ev = JSON.parse(line) as {
+              type?: string;
+              phase?: string;
+              text?: string;
+              sources?: RagSource[];
+              actions?: ExecutedActionChip[];
+              actionsPerformed?: Array<{
+                name?: string;
+                ok?: boolean;
+                action?: string;
+                item?: Record<string, unknown>;
+              }>;
+              error?: string;
+            };
+            if (ev.type === "status") {
+              setMiniStatusLabel(
+                ev.phase === "web_search"
+                  ? "Searching the web..."
+                  : ev.phase === "rag"
+                    ? "Checking your data..."
+                    : "Thinking...",
+              );
+            } else if (ev.type === "actions" && Array.isArray(ev.actions)) {
+              const chips = ev.actions;
+              setMessages((prev) =>
+                prev.map((m) => (m.id === assistantId ? { ...m, actions: chips } : m)),
+              );
+              router.refresh();
+              window.dispatchEvent(
+                new CustomEvent("aura:workspace-updated", { detail: { actions: chips } }),
+              );
+              if (chips.some((a) => a.celebrate)) {
+                window.dispatchEvent(new CustomEvent("aura:celebrate"));
+              }
+              const navAction = ev.actionsPerformed?.find(
+                (a) => a.ok && (a.action === "navigate_to_page" || a.name === "navigate_to_page"),
+              );
+              const navRoute =
+                typeof navAction?.item?.route === "string" ? navAction.item.route : null;
+              if (navRoute && navRoute.startsWith("/")) {
+                router.push(navRoute);
+              }
+            } else if (ev.type === "delta" && ev.text) {
               accumulated += ev.text;
               setMessages((prev) =>
                 prev.map((m) => (m.id === assistantId ? { ...m, content: accumulated } : m)),
               );
+            } else if (ev.type === "done" && Array.isArray(ev.sources)) {
+              finalSources = ev.sources;
             } else if (ev.type === "error" && ev.error) {
               throw new Error(ev.error);
             }
@@ -1947,7 +2645,12 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantId
-            ? { ...m, content: accumulated || "I'm right here! How can I help?", streaming: false }
+            ? {
+                ...m,
+                content: accumulated || "I'm right here! How can I help?",
+                ...(finalSources.length > 0 ? { sources: finalSources } : {}),
+                streaming: false,
+              }
             : m,
         ),
       );
@@ -1971,19 +2674,66 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
         <button
           type="button"
           onClick={handleSummon}
-          aria-label="Summon Aura Buddy"
+          aria-label={`Summon ${buddyName}`}
           style={{ bottom: `${Math.max(floorBottomPx + 10, isAiRoute ? 104 : 16)}px` }}
           className="pointer-events-auto fixed right-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--divider)] bg-white/92 px-3 py-1.5 text-[11px] font-semibold text-ink shadow-md backdrop-blur-md transition hover:border-[var(--accent-primary)] hover:bg-white cursor-pointer"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/icon.png" alt="" width={16} height={16} className="h-4 w-4 object-contain" />
-          <span>Buddy</span>
+          <span>{buddyName}</span>
         </button>
       </div>
     );
   }
 
+  const visualAnim:
+    | "idle"
+    | "walking"
+    | "jumping"
+    | "talking"
+    | "thinking"
+    | "sleeping"
+    | "earScratch" =
+    buddyState === "sleeping"
+      ? "sleeping"
+      : aiThinking || sending
+        ? "thinking"
+        : jumpActive
+          ? "jumping"
+          : speechVisible || liveState === "speaking" || buddyState === "talking"
+            ? "talking"
+            : buddyState === "walking"
+              ? "walking"
+              : earScratchActive
+                ? "earScratch"
+                : "idle";
+
+  const animClass =
+    visualAnim === "jumping"
+      ? "aura-anim-jump"
+      : visualAnim === "walking"
+        ? "aura-anim-walk"
+        : visualAnim === "talking"
+          ? "aura-anim-talk"
+          : visualAnim === "thinking"
+            ? "aura-anim-think"
+            : visualAnim === "sleeping"
+              ? "aura-anim-sleep"
+              : visualAnim === "earScratch"
+                ? "aura-anim-ear"
+                : "";
+
+  const ambientGlowColor =
+    liveState === "listening"
+      ? "rgba(34, 211, 238, 0.5)"
+      : visualAnim === "thinking"
+        ? "rgba(167, 139, 250, 0.44)"
+        : visualAnim === "sleeping"
+          ? "rgba(148, 163, 184, 0.28)"
+          : buddyColorPreset.glowRgba;
+
   return (
+    <>
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 h-0">
       {/* Grounded radial contact shadow locked directly to floor baseline under X */}
       <div
@@ -1995,7 +2745,12 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           background:
             "radial-gradient(ellipse at center, rgba(23,32,28,0.42) 0%, rgba(23,32,28,0.16) 46%, transparent 74%)",
         }}
-        className="pointer-events-none fixed h-3.5 w-[86px] rounded-full will-change-transform md:w-[104px]"
+        className={cn(
+          "pointer-events-none fixed h-3.5 w-[86px] rounded-full will-change-transform md:w-[104px]",
+          isAiRoute ? "transition-opacity duration-200 ease-out" : "transition-[bottom,opacity] duration-200 ease-out",
+          visualAnim === "jumping" ? "aura-shadow-jump" : "",
+          (composerMenuOpen && isAiRoute) || respawnPhase !== "none" ? "!opacity-0" : "",
+        )}
       />
 
       {/* Dynamic dust puff burst on hard gravity floor impact */}
@@ -2014,199 +2769,384 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
         </div>
       ) : null}
 
-      {/* Floating glassmorphic popover (desktop) / compact bottom sheet (mobile) */}
+      {/* Floating luminous Aura assistant panel anchored directly above the 3D Buddy */}
       {chatOpen ? (
         <aside
           role="dialog"
-          aria-label="Aura Buddy assistant"
+          aria-label="Aura assistant"
           style={
             popoverLeftPx !== null
               ? {
                   left: `${popoverLeftPx}px`,
                   width: `${POPOVER_MAX_WIDTH}px`,
-                  bottom: `${floorBottomPx + 152}px`,
+                  bottom: `${floorBottomPx + 150}px`,
                 }
-              : { bottom: `${Math.max(floorBottomPx + 10, 76)}px` }
+              : { bottom: `${Math.max(floorBottomPx + 122, 132)}px` }
           }
           className={cn(
-            "pointer-events-auto fixed z-50 flex flex-col overflow-hidden rounded-[24px] border border-[var(--divider)] bg-white/95 shadow-[0_20px_50px_rgba(23,32,28,0.18)] backdrop-blur-xl",
+            "aura-panel-reveal pointer-events-auto fixed z-50 flex max-h-[calc(100dvh-160px)] origin-bottom flex-col overflow-hidden rounded-[26px] border shadow-[0_22px_56px_rgba(15,23,42,0.22),0_8px_32px_rgba(56,189,248,0.16)] transition-colors",
+            isPanelDark
+              ? "border-white/10 bg-[#13161C] text-[#E5E7EB]"
+              : "border-black/[0.06] bg-white",
             popoverLeftPx === null ? "inset-x-3 mx-auto max-w-[380px]" : "",
           )}
         >
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--divider)]/70 bg-gradient-to-r from-[#f5f3ff]/85 via-white to-[#fdf2f8]/85 px-4 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/icon.png" alt="Aura" width={22} height={22} className="h-[22px] w-[22px] shrink-0 object-contain" />
+          {/* Minimalist Header: Aura gradient logo + Listening subtitle on left, single × close on right */}
+          <div
+            className={cn(
+              "flex items-center justify-between border-b p-4 transition-colors",
+              isPanelDark ? "border-white/10 bg-[#13161C]" : "border-black/[0.04] bg-white",
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ring-1",
+                  isPanelDark
+                    ? "bg-[#1B1F27] ring-white/10"
+                    : "bg-white shadow-[0_2px_8px_rgba(0,0,0,0.06)] ring-black/[0.04]",
+                )}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/icon.png"
+                  alt="Aura"
+                  width={22}
+                  height={22}
+                  className="h-[22px] w-[22px] object-contain"
+                />
+              </span>
               <div className="min-w-0">
-                <p className="truncate font-heading text-sm font-semibold leading-tight text-ink">
-                  Aura Buddy
+                <p
+                  className={cn(
+                    "truncate font-heading text-[15px] font-semibold leading-tight",
+                    isPanelDark ? "text-[#E5E7EB]" : "text-neutral-900",
+                  )}
+                >
+                  {buddyName}
                 </p>
-                <p className="text-[10px] text-muted">
-                  {getStatusCaption(buddyState, prefs.quietMode)}
+                <p className={cn("flex items-center gap-1.5 text-[11px] font-medium", isPanelDark ? "text-sky-400" : "text-sky-600")}>
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" aria-hidden="true" />
+                  <span>
+                    {voiceRecorder.recording
+                      ? "Recording..."
+                      : sending
+                        ? "Thinking..."
+                        : liveState === "speaking"
+                          ? "Speaking"
+                          : "Listening"}
+                  </span>
                 </p>
               </div>
             </div>
             <button
               type="button"
-              aria-label="Close Aura Buddy"
+              aria-label="Close Aura"
               onClick={() => setChatOpen(false)}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-muted transition hover:bg-[var(--paper)] hover:text-ink cursor-pointer"
+              className={cn(
+                "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition cursor-pointer",
+                isPanelDark
+                  ? "text-slate-400 hover:bg-[#232834] hover:text-white"
+                  : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900",
+              )}
             >
-              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-3.5 w-3.5">
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="h-4 w-4">
                 <path d="M5 5l10 10M15 5L5 15" />
               </svg>
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 border-b border-[var(--divider)]/50 px-3 py-2">
-            <button
-              type="button"
-              onClick={handleGuideThisPage}
-              className="rounded-full border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/15 cursor-pointer"
-            >
-              Guide this page
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setChatOpen(false);
-                void liveVoice.startCall();
-              }}
-              className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 cursor-pointer"
-            >
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3">
-                <path d="M4 13a8 8 0 0 1 16 0" />
-                <rect x="3" y="13" width="3.5" height="6" rx="1.5" />
-                <rect x="17.5" y="13" width="3.5" height="6" rx="1.5" />
-              </svg>
-              Live Voice
-            </button>
-            <Link
-              href="/ai"
-              onClick={() => setChatOpen(false)}
-              className="rounded-full border border-[var(--divider)] bg-white px-2.5 py-1 text-[11px] font-semibold text-ink transition hover:border-[var(--accent-primary)]"
-            >
-              Open Aura AI
-            </Link>
-            <button
-              type="button"
-              onClick={handleToggleQuietMode}
-              className={cn(
-                "rounded-full border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer",
-                prefs.quietMode
-                  ? "border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold"
-                  : "border-[var(--divider)] bg-[var(--paper)]/80 text-ink hover:bg-white",
-              )}
-            >
-              {prefs.quietMode ? "Quiet: On" : "Quiet Mode"}
-            </button>
-            <button
-              type="button"
-              onClick={handleSleepNow}
-              className="rounded-full border border-[var(--divider)] bg-[var(--paper)]/80 px-2.5 py-1 text-[11px] font-medium text-ink transition hover:bg-white cursor-pointer"
-            >
-              Sleep
-            </button>
-            <button
-              type="button"
-              onClick={handleHide}
-              className="rounded-full border border-[var(--divider)] bg-[var(--paper)]/80 px-2.5 py-1 text-[11px] font-medium text-ink transition hover:bg-white cursor-pointer"
-            >
-              Hide
-            </button>
-          </div>
+          {/* Chat messages stream with soft cyan glow halo & subtle floating base particles */}
+          <div
+            className={cn(
+              "relative flex max-h-[260px] min-h-[128px] flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3",
+              isPanelDark
+                ? "bg-[#0F1115] bg-[radial-gradient(circle_at_bottom,rgba(56,189,248,0.08)_0%,transparent_70%)]"
+                : "bg-[radial-gradient(circle_at_bottom,rgba(56,189,248,0.12)_0%,transparent_70%)]",
+            )}
+          >
+            {/* Subtle luminous floating particles connecting toward the 3D buddy below */}
+            <div aria-hidden="true" className="pointer-events-none sticky bottom-0 left-0 right-0 z-0 -mb-2 h-0 w-full">
+              <span className="aura-particle absolute bottom-1 left-[18%] h-1.5 w-1.5 rounded-full bg-sky-300/70 blur-[0.5px]" />
+              <span className="aura-particle absolute bottom-3 left-[46%] h-1 w-1 rounded-full bg-cyan-400/80 [animation-delay:0.8s]" />
+              <span className="aura-particle absolute bottom-2 left-[74%] h-1.5 w-1.5 rounded-full bg-sky-400/65 blur-[0.5px] [animation-delay:1.5s]" />
+            </div>
 
-          <div className="flex items-center gap-1.5 border-b border-[var(--divider)]/40 bg-[var(--paper)]/45 px-3 py-1.5 text-[11px]">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">Jump:</span>
-            <Link href="/tasks" onClick={() => setChatOpen(false)} className="rounded-full bg-white px-2 py-0.5 font-medium text-ink shadow-2xs transition hover:text-[var(--accent-primary)]">Tasks</Link>
-            <Link href="/habits" onClick={() => setChatOpen(false)} className="rounded-full bg-white px-2 py-0.5 font-medium text-ink shadow-2xs transition hover:text-[var(--accent-primary)]">Habits</Link>
-            <Link href="/finances" onClick={() => setChatOpen(false)} className="rounded-full bg-white px-2 py-0.5 font-medium text-ink shadow-2xs transition hover:text-[var(--accent-primary)]">Finances</Link>
-          </div>
-
-          <div className="flex max-h-[210px] min-h-[100px] flex-col gap-2 overflow-y-auto px-3 py-2.5">
             {messages.length === 0 ? (
-              <p className="rounded-2xl bg-[var(--paper)]/75 px-3 py-2.5 text-xs leading-relaxed text-muted">
-                Hey {userName}! Drag me up and drop me if you dare, tap <span className="font-semibold text-ink">Guide this page</span>, or ask me anything below.
+              <p
+                className={cn(
+                  "relative z-10 rounded-2xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed",
+                  isPanelDark
+                    ? "border-white/10 bg-[#1B1F27] text-slate-300"
+                    : "border-sky-100/80 bg-white/80 text-neutral-600 shadow-[0_2px_10px_rgba(56,189,248,0.06)]",
+                )}
+              >
+                Hey {userName}! Ask me anything, or tap the sparkle icon below to talk live.
               </p>
             ) : (
               messages.map((m) => (
                 <div
                   key={m.id}
                   className={cn(
-                    "max-w-[88%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-xs leading-relaxed",
+                    "relative z-10 max-w-[88%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-[12.5px] leading-relaxed",
                     m.role === "user"
-                      ? "self-end rounded-br-sm bg-[var(--accent-primary)] text-white"
-                      : "self-start rounded-bl-sm border border-[var(--divider)]/70 bg-[var(--paper)]/80 text-ink",
+                      ? isPanelDark
+                        ? "self-end rounded-br-sm border border-white/10 bg-[#262B36] text-white"
+                        : "self-end rounded-br-sm bg-neutral-900 text-white"
+                      : isPanelDark
+                        ? "self-start rounded-bl-sm border border-white/10 bg-[#1B1F27] text-[#E5E7EB]"
+                        : "self-start rounded-bl-sm border border-black/[0.05] bg-white/90 text-neutral-800 shadow-[0_1px_4px_rgba(15,23,42,0.04)]",
                   )}
                 >
-                  {m.content || (m.streaming ? "Thinking..." : "")}
+                  {m.content ? (
+                    renderBuddyText(m.content, m.role === "user" || isPanelDark)
+                  ) : m.streaming ? (
+                    <span
+                      className={
+                        miniStatusLabel === "Searching the web..."
+                          ? cn(
+                              isPanelDark ? "aura-web-search-shimmer-dark" : "aura-web-search-shimmer",
+                              "inline-flex items-center gap-1 font-medium",
+                            )
+                          : isPanelDark
+                            ? "text-slate-400"
+                            : "text-neutral-500"
+                      }
+                    >
+                      {miniStatusLabel}
+                    </span>
+                  ) : (
+                    ""
+                  )}
+                  {m.actions && m.actions.length > 0 ? (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {m.actions.map((act) =>
+                        /^https?:\/\//i.test(act.href) ? (
+                          <a
+                            key={act.id}
+                            href={act.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => {
+                              setChatOpen(false);
+                              if (Capacitor.isNativePlatform()) {
+                                e.preventDefault();
+                                void openExternalUrl(act.href);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+                          >
+                            <span aria-hidden="true">↗</span>
+                            <span>{act.label}</span>
+                          </a>
+                        ) : (
+                          <Link
+                            key={act.id}
+                            href={act.href}
+                            onClick={() => setChatOpen(false)}
+                            className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+                          >
+                            <span aria-hidden="true">✓</span>
+                            <span>{act.label}</span>
+                          </Link>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
+                  {m.sources && m.sources.length > 0 ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-black/[0.06] pt-1.5">
+                      <span className="text-[9px] font-semibold uppercase tracking-wider text-neutral-400">
+                        Sources
+                      </span>
+                      {m.sources.map((src) => {
+                        const isWeb =
+                          src.type === "Web" || /^https?:\/\//i.test(src.href);
+                        if (isWeb) {
+                          const safe = normalizeExternalUrl(src.href);
+                          if (!safe) return null;
+                          const label = src.domain || src.title;
+                          return (
+                            <a
+                              key={src.id}
+                              href={safe}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={src.title}
+                              onClick={(e) => {
+                                if (Capacitor.isNativePlatform()) {
+                                  e.preventDefault();
+                                  void openExternalUrl(safe);
+                                }
+                              }}
+                              className="inline-flex max-w-[165px] items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[10px] font-medium text-neutral-700 transition hover:border-sky-300 hover:text-sky-700"
+                            >
+                              <svg
+                                aria-hidden="true"
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                className="h-2.5 w-2.5 shrink-0 text-sky-500"
+                              >
+                                <circle cx="8" cy="8" r="6" />
+                                <path d="M2 8h12M8 2a8.5 8.5 0 0 1 0 12M8 2a8.5 8.5 0 0 0 0 12" />
+                              </svg>
+                              <span className="truncate">{label}</span>
+                            </a>
+                          );
+                        }
+                        return (
+                          <Link
+                            key={src.id}
+                            href={src.href}
+                            onClick={() => setChatOpen(false)}
+                            className="inline-flex max-w-[165px] items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[10px] font-medium text-neutral-700 transition hover:border-sky-300 hover:text-sky-700"
+                          >
+                            <span className="truncate">{src.title}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
               ))
             )}
             <div ref={bubbleEndRef} />
           </div>
 
-          <form
-            onSubmit={sendMiniMessage}
-            className="flex items-center gap-1.5 border-t border-[var(--divider)]/60 bg-white px-2.5 py-2"
-          >
-            {voiceRecorder.recording ? (
-              <div className="flex flex-1 items-center gap-2 px-2 text-xs font-semibold text-red-600">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
-                <span className="tabular-nums">
-                  {Math.floor(voiceRecorder.elapsedSec / 60)}:
-                  {String(voiceRecorder.elapsedSec % 60).padStart(2, "0")}
-                </span>
-                <span className="text-[11px] font-normal text-muted">Listening...</span>
-              </div>
-            ) : (
-              <input
-                type="text"
-                value={input}
-                disabled={sending}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Aura Buddy..."
-                aria-label="Message Aura Buddy"
-                maxLength={1000}
-                className="min-w-0 flex-1 rounded-full border border-[var(--divider)] bg-[var(--paper)]/55 px-3 py-1.5 text-xs text-ink outline-none placeholder:text-muted/75 focus:border-[var(--accent-primary)]"
-              />
+          {/* Sleek full-pill bottom composer with glowing cyan Aura indicator */}
+          <div
+            className={cn(
+              "border-t px-3 py-2.5 transition-colors",
+              isPanelDark ? "border-white/10 bg-[#13161C]" : "border-black/[0.04] bg-white",
             )}
-            <button
-              type="button"
-              disabled={sending && !voiceRecorder.recording}
-              onClick={() => void handleBuddyToggleMic()}
-              aria-label={voiceRecorder.recording ? "Stop and send voice note" : "Record voice note"}
+          >
+            <form
+              onSubmit={sendMiniMessage}
               className={cn(
-                "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-40 cursor-pointer",
-                voiceRecorder.recording
-                  ? "animate-pulse border-red-400 bg-red-500 text-white ring-2 ring-red-200"
-                  : "border-[var(--divider)] bg-[var(--paper)]/75 text-ink hover:bg-white",
+                "flex items-center gap-2 rounded-full border px-3 py-1.5 shadow-sm transition-colors",
+                isPanelDark
+                  ? "border-white/10 bg-[#1B1F27] focus-within:border-sky-400/50"
+                  : "border-neutral-200 bg-white focus-within:border-sky-300",
               )}
             >
               {voiceRecorder.recording ? (
-                <span className="h-2.5 w-2.5 rounded-[2px] bg-white" />
+                <div className="flex min-h-[28px] flex-1 items-center gap-2 px-1 text-xs font-semibold text-red-500">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                  <span className="tabular-nums">
+                    {Math.floor(voiceRecorder.elapsedSec / 60)}:
+                    {String(voiceRecorder.elapsedSec % 60).padStart(2, "0")}
+                  </span>
+                  <span className={cn("text-[11px] font-normal", isPanelDark ? "text-slate-400" : "text-neutral-500")}>
+                    Listening...
+                  </span>
+                </div>
               ) : (
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
-                  <rect x="9" y="2.5" width="6" height="11" rx="3" />
-                  <path d="M5 10.5a7 7 0 0 0 14 0" />
-                  <path d="M12 17.5V21" />
-                </svg>
+                <textarea
+                  rows={1}
+                  value={input}
+                  disabled={sending}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      if (input.trim() && !sending) {
+                        e.currentTarget.form?.requestSubmit();
+                      }
+                    }
+                  }}
+                  placeholder="Ask Aura..."
+                  aria-label={`Message ${buddyName}`}
+                  maxLength={1000}
+                  className={cn(
+                    "max-h-[84px] min-h-[28px] min-w-0 flex-1 resize-none bg-transparent py-1 text-[13.5px] leading-5 outline-none disabled:opacity-60",
+                    isPanelDark
+                      ? "text-[#E5E7EB] placeholder:text-slate-500"
+                      : "text-neutral-900 placeholder:text-neutral-400",
+                  )}
+                />
               )}
-            </button>
-            {!voiceRecorder.recording ? (
+
+              {/* Compact Aura Assistant icon button (soft cyan pulse ring when active) */}
               <button
-                type="submit"
-                disabled={!input.trim() || sending}
-                aria-label="Send message to Aura Buddy"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white transition hover:opacity-92 disabled:opacity-40 cursor-pointer"
+                type="button"
+                onClick={() => {
+                  setChatOpen(false);
+                  void liveVoice.startCall();
+                }}
+                aria-label="Aura Assistant"
+                title="Aura Assistant"
+                className={cn(
+                  "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-200/80 bg-sky-50 text-sky-500 transition hover:scale-105 hover:bg-sky-100 cursor-pointer",
+                  liveState === "listening" || liveState === "speaking" || voiceRecorder.recording
+                    ? "ring-2 ring-sky-300/60"
+                    : "",
+                )}
               >
-                <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
-                  <path d="M10 15.5V4.5" />
-                  <path d="M5.5 9L10 4.5L14.5 9" />
+                {liveState === "listening" || liveState === "speaking" || voiceRecorder.recording ? (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 animate-ping rounded-full bg-sky-300/40"
+                  />
+                ) : null}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="relative h-4 w-4"
+                >
+                  <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.4l-1.9-5.3L5 10.2l5.1-1.9L12 3z" />
+                  <path d="M19 4v3M17.5 5.5h3" />
                 </svg>
               </button>
-            ) : null}
-          </form>
+
+              {/* Minimalist borderless mic icon */}
+              <button
+                type="button"
+                disabled={sending && !voiceRecorder.recording}
+                onClick={() => void handleBuddyToggleMic()}
+                aria-label={voiceRecorder.recording ? "Stop and send voice note" : "Record voice note"}
+                className={cn(
+                  "flex shrink-0 items-center justify-center rounded-full p-2 transition disabled:opacity-40 cursor-pointer",
+                  voiceRecorder.recording
+                    ? "animate-pulse bg-red-500 text-white"
+                    : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900",
+                )}
+              >
+                {voiceRecorder.recording ? (
+                  <span className="h-2.5 w-2.5 rounded-[2px] bg-white" />
+                ) : (
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                    <rect x="9" y="2.5" width="6" height="11" rx="3" />
+                    <path d="M5 10.5a7 7 0 0 0 14 0" />
+                    <path d="M12 17.5V21" />
+                  </svg>
+                )}
+              </button>
+
+              {/* Subtle circular send arrow (only active/shown when text is present) */}
+              {!voiceRecorder.recording && input.trim() ? (
+                <button
+                  type="submit"
+                  disabled={sending}
+                  aria-label="Send message to Aura"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-white transition hover:bg-neutral-800 disabled:opacity-40 cursor-pointer"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                    <path d="M10 15.5V4.5" />
+                    <path d="M5.5 9L10 4.5L14.5 9" />
+                  </svg>
+                </button>
+              ) : null}
+            </form>
+          </div>
         </aside>
       ) : null}
 
@@ -2217,24 +3157,95 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           left: 0,
           bottom: `${floorBottomPx}px`,
         }}
-        className="pointer-events-none fixed will-change-transform"
+        className={cn(
+          "pointer-events-none fixed will-change-transform",
+          isAiRoute ? "" : "transition-[bottom] duration-200 ease-out",
+        )}
       >
-        {/* Auto-fading proactive / drag / dizzy speech bubble */}
+        {/* Smart interactive floating speech bubble (click opens Buddy panel, hover pauses timer) */}
         {speechText && !chatOpen ? (
-          <div
+          <button
+            type="button"
             role="status"
             aria-live="polite"
+            onMouseEnter={pauseSpeechTimer}
+            onMouseLeave={resumeSpeechTimer}
+            onClick={(e) => {
+              e.stopPropagation();
+              wakeBuddy();
+              clearSpeech();
+              computePopoverLeft();
+              setChatOpen(true);
+            }}
+            style={{
+              transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
             className={cn(
-              "pointer-events-none absolute bottom-[calc(100%-8px)] left-1/2 z-10 w-max max-w-[215px] -translate-x-1/2 rounded-2xl border border-[var(--divider)] bg-white/95 px-3 py-1.5 text-center text-[11px] font-medium leading-snug text-ink shadow-[0_8px_24px_rgba(23,32,28,0.12)] backdrop-blur-md transition-all duration-200 ease-out",
-              speechVisible ? "translate-y-0 opacity-100" : "translate-y-1.5 opacity-0",
+              "pointer-events-auto absolute bottom-[calc(100%-6px)] left-1/2 z-20 flex w-max max-w-[238px] -translate-x-1/2 items-center gap-1.5 rounded-2xl border border-black/[0.07] bg-white/95 px-3 py-1.5 text-left text-[11.5px] font-medium leading-snug text-neutral-800 shadow-[0_8px_24px_rgba(15,23,42,0.1)] backdrop-blur-md transition-all duration-200 hover:border-black/15 hover:bg-white cursor-pointer",
+              speechVisible
+                ? "translate-y-0 scale-100 opacity-100"
+                : "translate-y-1.5 scale-[0.92] opacity-0",
             )}
           >
-            {speechText}
             <span
               aria-hidden="true"
-              className="absolute left-1/2 top-full -mt-1 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b border-[var(--divider)] bg-white/95"
+              style={{ backgroundColor: buddyColorPreset.hex }}
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+            />
+            <span className="min-w-0">{speechText}</span>
+            <span
+              aria-hidden="true"
+              className="absolute left-1/2 top-full -mt-1 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b border-black/[0.07] bg-white/95"
+            />
+          </button>
+        ) : null}
+
+        {/* Minimalist cyan 3-dot thinking bubble (• • •) */}
+        {visualAnim === "thinking" && !chatOpen && !speechText ? (
+          <div
+            aria-label="Aura is thinking"
+            className="pointer-events-none absolute bottom-[calc(100%-10px)] left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full border border-sky-200/70 bg-white/95 px-3 py-2 shadow-[0_6px_18px_rgba(56,189,248,0.16)] backdrop-blur-md"
+          >
+            <span className="aura-think-dot h-1.5 w-1.5 rounded-full bg-sky-400" />
+            <span className="aura-think-dot h-1.5 w-1.5 rounded-full bg-sky-400 [animation-delay:0.18s]" />
+            <span className="aura-think-dot h-1.5 w-1.5 rounded-full bg-sky-400 [animation-delay:0.36s]" />
+            <span
+              aria-hidden="true"
+              className="absolute left-1/2 top-full -mt-1 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b border-sky-200/70 bg-white/95"
             />
           </div>
+        ) : null}
+
+        {/* Cozy bouncing cloud + drifting zZ micro-letters while sleeping */}
+        {visualAnim === "sleeping" && !chatOpen && !speechText ? (
+          <div
+            aria-hidden="true"
+            className="aura-cloud-bounce pointer-events-none absolute bottom-[calc(100%-10px)] left-1/2 z-20 flex flex-col items-center"
+          >
+            <span className="aura-buddy-zzz -mb-1 ml-6 text-[10px] font-semibold tracking-wider text-sky-400">
+              zZ
+            </span>
+            <div className="relative flex h-7 w-12 items-center justify-center rounded-full border border-sky-100 bg-white/95 shadow-[0_6px_18px_rgba(56,189,248,0.18)]">
+              <span className="text-[9px] font-semibold tracking-wider text-slate-400">
+                zzz
+              </span>
+              <span className="absolute -left-1.5 bottom-1 h-4 w-4 rounded-full border border-sky-100 border-r-transparent bg-white/95" />
+              <span className="absolute -right-1.5 bottom-1 h-4 w-4 rounded-full border border-sky-100 border-l-transparent bg-white/95" />
+            </div>
+          </div>
+        ) : null}
+
+        {/* Cozy ear-scratch sparkle micro-effect */}
+        {earScratchActive && !chatOpen ? (
+          <span
+            key={earScratchKey}
+            aria-hidden="true"
+            className="aura-ear-sparkle pointer-events-none absolute right-2 top-3 z-20 text-sky-400 drop-shadow-xs"
+          >
+            <svg viewBox="0 0 16 16" fill="currentColor" className="h-4 w-4">
+              <path d="M8 1l1.6 4.8L14.5 7.5 9.6 9.1 8 14 6.4 9.1 1.5 7.5l4.9-1.7L8 1z" />
+            </svg>
+          </span>
         ) : null}
 
         {/* Whirling dizzy halo orbiting right above head */}
@@ -2248,16 +3259,6 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
             <span className="absolute right-0 top-1/2 -translate-y-1/2 text-xs drop-shadow-xs">⭐</span>
             <span className="absolute bottom-0 left-1/2 -translate-x-1/2 text-[11px] text-indigo-500 drop-shadow-xs">✦</span>
           </div>
-        ) : null}
-
-        {/* Sleeping zZz pill */}
-        {buddyState === "sleeping" && !chatOpen && !speechText ? (
-          <span
-            aria-hidden="true"
-            className="aura-buddy-zzz pointer-events-none absolute right-3 top-2 z-10 rounded-full border border-white/70 bg-white/85 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-indigo-600 shadow-xs backdrop-blur-xs"
-          >
-            zZz
-          </span>
         ) : null}
 
         {/* Pet / happy sparkle + heart burst */}
@@ -2276,18 +3277,18 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           </span>
         ) : null}
 
-        {/* Live Voice reaction glow halo synced with Gemini Live state */}
-        {liveState === "listening" || liveState === "speaking" ? (
-          <div
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute inset-x-2 bottom-2 top-6 rounded-full blur-xl transition-opacity duration-300",
-              liveState === "speaking"
-                ? "animate-pulse bg-gradient-to-t from-indigo-400/50 via-purple-400/35 to-pink-300/30 opacity-100"
-                : "bg-gradient-to-t from-cyan-400/45 via-emerald-300/30 to-transparent opacity-90",
-            )}
-          />
-        ) : null}
+        {/* Subtle ambient mood glow behind the buddy reflecting active color & state */}
+        <div
+          aria-hidden="true"
+          style={{
+            background: `radial-gradient(circle at 50% 62%, ${ambientGlowColor} 0%, transparent 72%)`,
+          }}
+          className={cn(
+            "pointer-events-none absolute -inset-x-3 bottom-0 top-4 rounded-full blur-xl transition-all duration-500 ease-out",
+            liveState === "speaking" ? "animate-pulse opacity-100" : "opacity-85",
+            composerMenuOpen && isAiRoute ? "!opacity-0" : "",
+          )}
+        />
 
         <button
           type="button"
@@ -2299,17 +3300,39 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           onDoubleClick={handleDoubleClick}
           aria-label={chatOpen ? "Close Aura Buddy" : "Interact with Aura Buddy"}
           className={cn(
-            "pointer-events-auto relative flex h-[116px] w-[108px] touch-none select-none items-end justify-center bg-transparent p-0 outline-none focus-visible:rounded-2xl focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] md:h-[146px] md:w-[138px]",
+            "relative flex h-[116px] w-[108px] touch-none select-none items-end justify-center bg-transparent p-0 outline-none transition-[opacity,transform] duration-200 ease-out focus-visible:rounded-2xl focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] md:h-[146px] md:w-[138px]",
+            composerMenuOpen && isAiRoute
+              ? "pointer-events-none translate-x-12 translate-y-3 opacity-20"
+              : "pointer-events-auto translate-x-0 translate-y-0 opacity-100",
             buddyState === "dragging" ? "cursor-grabbing" : "cursor-grab",
           )}
         >
-          <canvas
-            ref={canvasRef}
+          <span
             className={cn(
-              "block h-[116px] w-[108px] transition-opacity duration-500 md:h-[146px] md:w-[138px]",
-              modelState === "ready" ? "opacity-100" : "opacity-0",
+              "pointer-events-none flex h-full w-full items-end justify-center",
+              respawnPhase === "falling_left"
+                ? "aura-fall-off-left"
+                : respawnPhase === "falling_right"
+                  ? "aura-fall-off-right"
+                  : respawnPhase === "waiting"
+                    ? "opacity-0"
+                    : respawnPhase === "dropping"
+                      ? "aura-respawn-drop"
+                      : animClass,
             )}
-          />
+          >
+            <canvas
+              ref={canvasRef}
+              style={{
+                filter: buddyColorPreset.filter,
+                transition: "filter 200ms ease-out, opacity 500ms ease",
+              }}
+              className={cn(
+                "block h-[116px] w-[108px] md:h-[146px] md:w-[138px]",
+                modelState === "ready" ? "opacity-100" : "opacity-0",
+              )}
+            />
+          </span>
 
           {modelState !== "ready" ? (
             <span
@@ -2331,17 +3354,8 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           ) : null}
         </button>
       </div>
-      <AuraLiveCallOverlay
-        open={liveVoice.open}
-        state={liveVoice.state}
-        muted={liveVoice.muted}
-        error={liveVoice.error}
-        captions={liveVoice.captions}
-        onToggleMute={liveVoice.toggleMute}
-        onEndCall={liveVoice.endCall}
-        onRetry={() => void liveVoice.startCall()}
-      />
     </div>
+    </>
   );
 }
 

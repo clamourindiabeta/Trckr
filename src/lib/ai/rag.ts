@@ -14,13 +14,15 @@ export type RagSourceType =
   | "Goal"
   | "Resource"
   | "Folder"
-  | "Knowledge";
+  | "Knowledge"
+  | "Web";
 
 export interface RagSource {
   id: string;
   type: RagSourceType;
   title: string;
   href: string;
+  domain?: string;
 }
 
 export interface RagContextBlock {

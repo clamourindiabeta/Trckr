@@ -4,8 +4,8 @@ const SECURITY_HEADERS = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  // geolocation=(self) stays enabled intentionally for Year Garden live local weather.
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
+  // geolocation=(self) stays enabled for Year Garden weather; microphone=(self) enables Aura Live voice.
+  { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=(self)" },
   {
     key: "Strict-Transport-Security",
     value: "max-age=63072000; includeSubDomains; preload",

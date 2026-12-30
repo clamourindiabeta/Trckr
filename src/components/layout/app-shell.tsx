@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AuraCompanionMount } from "@/components/ai/aura-companion-mount";
+import { AuraLiveProvider } from "@/components/ai/aura-live-provider";
 import { QuickAddProvider } from "@/components/quick-add/quick-add-context";
 import { DailyCelebrationTrigger } from "@/components/shared/daily-celebration-trigger";
 import { getToday } from "@/lib/dates";
@@ -44,7 +45,9 @@ export function AppShell({
       defaultDate={defaultDate}
       defaultPriority={profile.default_priority}
     >
+      <AuraLiveProvider>
       <div
+        data-app-shell=""
         className="relative flex min-h-[100dvh] w-full max-w-full overflow-x-clip text-ink transition-colors duration-[var(--duration-standard)]"
         style={{ background: "var(--canvas-gradient)" }}
       >
@@ -58,7 +61,7 @@ export function AppShell({
           wordOfYear={profile.word_of_year}
         />
         <div className="flex min-w-0 flex-1 flex-col overflow-x-clip tablet:pl-[92px] laptop:pl-[268px]">
-          <main className="min-w-0 flex-1 pt-[env(safe-area-inset-top)] pb-24 has-[[data-ai-chat-shell]]:!pb-0 tablet:pb-10">
+          <main className="min-w-0 flex-1 pt-[env(safe-area-inset-top)] pb-24 has-[[data-ai-chat-shell]]:!p-0 tablet:pb-10">
             {children}
           </main>
         </div>
@@ -72,6 +75,7 @@ export function AppShell({
         />
         <AuraCompanionMount displayName={profile.display_name} />
       </div>
+      </AuraLiveProvider>
     </QuickAddProvider>
   );
 }
