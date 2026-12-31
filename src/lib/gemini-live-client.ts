@@ -7,6 +7,7 @@ import {
   buildLiveSystemInstruction,
   normalizeLiveRoute,
 } from "@/lib/ai/live-tools";
+import { resolveApiUrl } from "@/lib/api-url";
 import {
   checkMicrophonePermission,
   isSecureMicContext,
@@ -787,7 +788,7 @@ export function useGeminiLiveVoice(hookOptions: UseGeminiLiveVoiceOptions = {}) 
       }
 
       const preferredVoice: GeminiLiveVoiceName = readVoiceSettingsLocal().voiceName;
-      const tokenRes = await fetch("/api/ai/live-token", {
+      const tokenRes = await fetch(resolveApiUrl("/api/ai/live-token"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ voiceName: preferredVoice }),
@@ -987,7 +988,7 @@ export function useGeminiLiveVoice(hookOptions: UseGeminiLiveVoiceOptions = {}) 
             }
 
             try {
-              const toolRes = await fetch("/api/ai/execute-tool", {
+              const toolRes = await fetch(resolveApiUrl("/api/ai/execute-tool"), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ name: fnName, args: fnArgs }),

@@ -8,10 +8,13 @@ import {
   readAuraLiveEnabled,
 } from "@/lib/microphone";
 import {
+  computeDynamicVoiceGain,
   extractVoiceprintVector,
   formatRejectionPhrase,
   matchConfiguredWakePhrase,
+  measureSignalRms,
   playVoiceTextWithFallback,
+  QUIET_VOICE_AUDIO_CONSTRAINTS,
   verifyVoiceprint,
   type AuraVoiceSettings,
 } from "@/lib/voice-settings";
@@ -36,7 +39,9 @@ interface SpeechRecognitionAlternativeLike {
 }
 
 interface SpeechRecognitionResultLike {
-  0?: SpeechRecognitionAlternativeLike;
+  length: number;
+  isFinal?: boolean;
+  [index: number]: SpeechRecognitionAlternativeLike | undefined;
 }
 
 interface SpeechRecognitionEventLike {
@@ -47,6 +52,7 @@ interface SpeechRecognitionEventLike {
 interface SpeechRecognitionLike {
   continuous: boolean;
   interimResults: boolean;
+  maxAlternatives: number;
   lang: string;
   onresult: ((e: SpeechRecognitionEventLike) => void) | null;
   onerror: ((e: { error?: string }) => void) | null;
@@ -66,8 +72,9 @@ export interface UseAuraWakeWordOptions {
 }
 
 const ROLLING_WINDOW_SECONDS = 2.4;
-const TRIGGER_COOLDOWN_MS = 2800;
-const RESTART_DELAY_MS = 300;
+const TRIGGER_COOLDOWN_MS = 1500;
+const RESTART_DELAY_MS = 120;
+const NATIVE_RESTART_DELAY_MS = 200;
 
 function emitWakeStatus(detail: WakeWordStatusEvent): void {
   if (typeof window === "undefined") return;
@@ -114,8 +121,8 @@ export function useAuraWakeWord({
 
   const needsAudioBuffer =
     settings.voiceLockEnabled &&
-    Array.isArray(settings.ownerVoiceprint) &&
-    settings.ownerVoiceprint.length > 0;
+    ((Array.isArray(settings.ownerVoiceprints) && settings.ownerVoiceprints.length > 0) ||
+      (Array.isArray(settings.ownerVoiceprint) && settings.ownerVoiceprint.length > 0));
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -132,24 +139,23 @@ export function useAuraWakeWord({
       return;
     }
 
-    const SpeechRecCtor =
-      (
-        window as unknown as {
-          SpeechRecognition?: new () => SpeechRecognitionLike;
-          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-        }
-      ).SpeechRecognition ||
-      (
-        window as unknown as {
-          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-        }
-      ).webkitSpeechRecognition;
+    const isNative = Capacitor.isNativePlatform();
+    const SpeechRecCtor = !isNative
+      ? (
+          window as unknown as {
+            SpeechRecognition?: new () => SpeechRecognitionLike;
+            webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+          }
+        ).SpeechRecognition ||
+        (
+          window as unknown as {
+            webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+          }
+        ).webkitSpeechRecognition
+      : undefined;
 
-    if (!SpeechRecCtor) {
-      const reason = Capacitor.isNativePlatform()
-        ? "Unsupported in Android WebView (tap Live mic to talk)"
-        : "Unsupported in this browser";
-      emitWakeStatus({ status: "unsupported", reason });
+    if (!isNative && !SpeechRecCtor) {
+      emitWakeStatus({ status: "unsupported", reason: "Unsupported in this browser" });
       return;
     }
 
@@ -161,6 +167,7 @@ export function useAuraWakeWord({
     // Rolling PCM ring buffer populated only when Owner Voice Lock is enabled.
     let audioCtx: AudioContext | null = null;
     let audioStream: MediaStream | null = null;
+    let gainNode: GainNode | null = null;
     let processor: ScriptProcessorNode | null = null;
     let sourceNode: MediaStreamAudioSourceNode | null = null;
     let ringBuffer: Float32Array | null = null;
@@ -182,10 +189,13 @@ export function useAuraWakeWord({
       if (!needsAudioBuffer || !navigator.mediaDevices?.getUserMedia) return;
       const perm = await checkMicrophonePermission().catch(() => "prompt" as const);
       if (perm !== "granted") {
-        emitWakeStatus({
-          status: perm === "denied" ? "mic-denied" : "mic-required",
-          reason: perm === "denied" ? "Microphone denied" : "Mic permission required",
-        });
+        // On native Android, don't overwrite native speech status if OS mic is still resolving.
+        if (!isNative) {
+          emitWakeStatus({
+            status: perm === "denied" ? "mic-denied" : "mic-required",
+            reason: perm === "denied" ? "Microphone denied" : "Mic permission required",
+          });
+        }
         return;
       }
       try {
@@ -194,7 +204,7 @@ export function useAuraWakeWord({
           (window as unknown as { webkitAudioContext?: typeof AudioContext })
             .webkitAudioContext;
         if (!AudioCtx) return;
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia(QUIET_VOICE_AUDIO_CONSTRAINTS);
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -208,6 +218,8 @@ export function useAuraWakeWord({
         ringFilled = 0;
 
         sourceNode = audioCtx.createMediaStreamSource(stream);
+        gainNode = audioCtx.createGain();
+        gainNode.gain.value = 1.8;
         processor = audioCtx.createScriptProcessor(1024, 1, 1);
         const silentGain = audioCtx.createGain();
         silentGain.gain.value = 0;
@@ -215,6 +227,11 @@ export function useAuraWakeWord({
         processor.onaudioprocess = (ev) => {
           if (!ringBuffer || cancelled) return;
           const input = ev.inputBuffer.getChannelData(0);
+          const rms = measureSignalRms(input);
+          if (gainNode && audioCtx) {
+            const targetGain = computeDynamicVoiceGain(rms);
+            gainNode.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.08);
+          }
           for (let i = 0; i < input.length; i += 1) {
             ringBuffer[ringWrite] = input[i] ?? 0;
             ringWrite = (ringWrite + 1) % ringBuffer.length;
@@ -222,25 +239,30 @@ export function useAuraWakeWord({
           ringFilled = Math.min(ringBuffer.length, ringFilled + input.length);
         };
 
-        sourceNode.connect(processor);
+        sourceNode.connect(gainNode);
+        gainNode.connect(processor);
         processor.connect(silentGain);
         silentGain.connect(audioCtx.destination);
         if (audioCtx.state === "suspended") {
           void audioCtx.resume().catch(() => undefined);
         }
       } catch {
-        emitWakeStatus({ status: "mic-required", reason: "Mic permission required" });
+        if (!isNative) {
+          emitWakeStatus({ status: "mic-required", reason: "Mic permission required" });
+        }
       }
     };
 
     const stopRollingAudio = () => {
       try {
         processor?.disconnect();
+        gainNode?.disconnect();
         sourceNode?.disconnect();
       } catch {
         // Ignore.
       }
       processor = null;
+      gainNode = null;
       sourceNode = null;
       try {
         audioStream?.getTracks().forEach((t) => t.stop());
@@ -259,6 +281,233 @@ export function useAuraWakeWord({
       ringWrite = 0;
     };
 
+    const getRecognizerLang = (): string => {
+      try {
+        return window.localStorage.getItem("aura-chat-lang") === "hi" ? "hi-IN" : "en-IN";
+      } catch {
+        return "en-IN";
+      }
+    };
+
+    const handleWakeCandidates = (
+      candidates: ReadonlyArray<string>,
+      listeningLabel: string | undefined,
+      stopRecognizer: () => void,
+    ): boolean => {
+      if (cancelled) return false;
+      const topRaw = candidates[0] ?? "";
+      if (topRaw.trim()) {
+        emitWakeStatus({
+          status: "listening",
+          reason: listeningLabel,
+          heard: topRaw.trim().slice(0, 60),
+        });
+      }
+
+      const now = Date.now();
+      if (now - lastTriggerMs < TRIGGER_COOLDOWN_MS) return false;
+
+      const activeSettings = settingsRef.current;
+      const normalizedPhrases = activeSettings.wakePhrases.map((p) => ({
+        ...p,
+        phrase: normalizeWakeText(p.phrase),
+      }));
+
+      let matchedPhrase: string | null = null;
+      for (const rawTranscript of candidates) {
+        const cleaned = normalizeWakeText(rawTranscript);
+        if (!cleaned) continue;
+        const hit = matchConfiguredWakePhrase(cleaned, normalizedPhrases);
+        if (hit) {
+          matchedPhrase = hit;
+          break;
+        }
+      }
+      if (!matchedPhrase) return false;
+
+      lastTriggerMs = now;
+
+      // Owner Voice Lock verification (multi-style max cosine + quiet-speech tolerance).
+      const hasEnrolled =
+        (activeSettings.ownerVoiceprints && activeSettings.ownerVoiceprints.length > 0) ||
+        (activeSettings.ownerVoiceprint && activeSettings.ownerVoiceprint.length > 0);
+      if (activeSettings.voiceLockEnabled && hasEnrolled) {
+        const pcm = getRecentSamples();
+        const probe = pcm ? extractVoiceprintVector(pcm, sampleRate) : null;
+        if (!probe || !pcm) {
+          const line = formatRejectionPhrase(activeSettings, ownerNameRef.current);
+          void playVoiceTextWithFallback(line, activeSettings.voiceName);
+          onWakeRejectedRef.current(line, 0);
+          return true;
+        }
+
+        const verification = verifyVoiceprint(
+          probe,
+          activeSettings.ownerVoiceprint ?? activeSettings.ownerVoiceprints?.[0] ?? [],
+          activeSettings.sensitivity,
+          {
+            enrolledList: activeSettings.ownerVoiceprints,
+            inputRms: measureSignalRms(pcm),
+          },
+        );
+        if (!verification.matched) {
+          const line = formatRejectionPhrase(activeSettings, ownerNameRef.current);
+          void playVoiceTextWithFallback(line, activeSettings.voiceName);
+          onWakeRejectedRef.current(line, verification.score);
+          return true;
+        }
+
+        stopRecognizer();
+        stopRollingAudio();
+        emitWakeStatus({ status: "paused", reason: "Paused while Aura is speaking" });
+        onWakeMatchRef.current(matchedPhrase, verification.score);
+        return true;
+      }
+
+      stopRecognizer();
+      stopRollingAudio();
+      emitWakeStatus({ status: "paused", reason: "Paused while Aura is speaking" });
+      onWakeMatchRef.current(matchedPhrase);
+      return true;
+    };
+
+    // ── Native Android / iOS Capacitor SpeechRecognition branch ──────────────
+    if (isNative) {
+      let nativePlugin: Awaited<typeof import("@capacitor-community/speech-recognition")>["SpeechRecognition"] | null = null;
+      let partialHandle: { remove: () => Promise<void> } | null = null;
+      let stateHandle: { remove: () => Promise<void> } | null = null;
+      let nativeActive = false;
+      let matchedAndPaused = false;
+
+      const stopNative = () => {
+        nativeActive = false;
+        if (restartTimer !== null) {
+          window.clearTimeout(restartTimer);
+          restartTimer = null;
+        }
+        const ph = partialHandle;
+        const sh = stateHandle;
+        partialHandle = null;
+        stateHandle = null;
+        void ph?.remove().catch(() => undefined);
+        void sh?.remove().catch(() => undefined);
+        void nativePlugin?.stop().catch(() => undefined);
+      };
+
+      const startNativeListen = async () => {
+        if (cancelled || matchedAndPaused || !nativePlugin || nativeActive) return;
+        nativeActive = true;
+        try {
+          await nativePlugin.start({
+            language: getRecognizerLang(),
+            maxResults: 5,
+            partialResults: true,
+            popup: false,
+          });
+          if (!cancelled && !matchedAndPaused) {
+            emitWakeStatus({
+              status: "listening",
+              reason: "Listening (native Android)...",
+            });
+          }
+        } catch (err) {
+          nativeActive = false;
+          if (cancelled || matchedAndPaused) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          emitWakeStatus({
+            status: "restarting",
+            reason: msg ? `Retrying native listener (${msg.slice(0, 60)})` : "Restarting…",
+          });
+          if (restartTimer === null) {
+            restartTimer = window.setTimeout(() => {
+              restartTimer = null;
+              void startNativeListen();
+            }, NATIVE_RESTART_DELAY_MS);
+          }
+        }
+      };
+
+      const initNative = async () => {
+        try {
+          const mod = await import("@capacitor-community/speech-recognition");
+          if (cancelled) return;
+          nativePlugin = mod.SpeechRecognition;
+
+          const avail = await nativePlugin.available();
+          if (cancelled) return;
+          if (!avail.available) {
+            emitWakeStatus({
+              status: "unsupported",
+              reason: "Native speech recognition is unavailable on this device.",
+            });
+            return;
+          }
+
+          const perm = await nativePlugin.requestPermissions();
+          if (cancelled) return;
+          if (perm.speechRecognition !== "granted") {
+            emitWakeStatus({
+              status: "mic-denied",
+              reason: "Microphone permission denied in Android settings.",
+            });
+            return;
+          }
+
+          // Start optional quiet-voice PCM buffer only if Owner Voice Lock is ON.
+          if (needsAudioBuffer) {
+            void startRollingAudio();
+          }
+
+          partialHandle = await nativePlugin.addListener("partialResults", (data) => {
+            if (cancelled || matchedAndPaused) return;
+            const matches = Array.isArray(data?.matches) ? data.matches.slice(0, 5) : [];
+            if (matches.length === 0) return;
+            handleWakeCandidates(matches, "Listening (native Android)...", () => {
+              matchedAndPaused = true;
+              stopNative();
+            });
+          });
+
+          stateHandle = await nativePlugin.addListener("listeningState", (data) => {
+            if (cancelled || matchedAndPaused) return;
+            if (data.status === "started") {
+              nativeActive = true;
+              emitWakeStatus({
+                status: "listening",
+                reason: "Listening (native Android)...",
+              });
+            } else if (data.status === "stopped") {
+              nativeActive = false;
+              if (restartTimer === null) {
+                restartTimer = window.setTimeout(() => {
+                  restartTimer = null;
+                  void startNativeListen();
+                }, NATIVE_RESTART_DELAY_MS);
+              }
+            }
+          });
+
+          await startNativeListen();
+        } catch (err) {
+          if (cancelled) return;
+          const msg = err instanceof Error ? err.message : String(err);
+          emitWakeStatus({
+            status: "unsupported",
+            reason: msg || "Native speech recognition failed to start.",
+          });
+        }
+      };
+
+      void initNative();
+
+      return () => {
+        cancelled = true;
+        stopNative();
+        stopRollingAudio();
+      };
+    }
+
+    // ── Web / Chrome SpeechRecognition branch ────────────────────────────────
     const stopRec = () => {
       if (restartTimer !== null) {
         window.clearTimeout(restartTimer);
@@ -284,81 +533,28 @@ export function useAuraWakeWord({
     };
 
     const startRec = () => {
-      if (cancelled || rec) return;
+      if (cancelled || rec || !SpeechRecCtor) return;
       try {
         const nextRec = new SpeechRecCtor();
         nextRec.continuous = true;
         nextRec.interimResults = true;
-        try {
-          const lang = window.localStorage.getItem("aura-chat-lang");
-          nextRec.lang = lang === "hi" ? "hi-IN" : "en-IN";
-        } catch {
-          nextRec.lang = "en-IN";
-        }
+        nextRec.maxAlternatives = 5;
+        nextRec.lang = getRecognizerLang();
 
         nextRec.onresult = (event) => {
           if (cancelled) return;
-          const now = Date.now();
-          const activeSettings = settingsRef.current;
-
           for (let i = event.resultIndex; i < event.results.length; i += 1) {
-            const rawTranscript = event.results[i]?.[0]?.transcript ?? "";
-            const cleaned = normalizeWakeText(rawTranscript);
-            if (!cleaned) continue;
-
-            // Flash brief live heard snippet in Settings so user confirms mic is feeding text.
-            emitWakeStatus({ status: "listening", heard: rawTranscript.trim().slice(0, 60) });
-
-            if (now - lastTriggerMs < TRIGGER_COOLDOWN_MS) continue;
-
-            const normalizedPhrases = activeSettings.wakePhrases.map((p) => ({
-              ...p,
-              phrase: normalizeWakeText(p.phrase),
-            }));
-            const matchedPhrase = matchConfiguredWakePhrase(cleaned, normalizedPhrases);
-            if (!matchedPhrase) continue;
-
-            lastTriggerMs = now;
-
-            // Owner Voice Lock verification.
-            if (
-              activeSettings.voiceLockEnabled &&
-              activeSettings.ownerVoiceprint &&
-              activeSettings.ownerVoiceprint.length > 0
-            ) {
-              const pcm = getRecentSamples();
-              const probe = pcm ? extractVoiceprintVector(pcm, sampleRate) : null;
-              if (!probe) {
-                const line = formatRejectionPhrase(activeSettings, ownerNameRef.current);
-                void playVoiceTextWithFallback(line, activeSettings.voiceName);
-                onWakeRejectedRef.current(line, 0);
-                return;
-              }
-
-              const verification = verifyVoiceprint(
-                probe,
-                activeSettings.ownerVoiceprint,
-                activeSettings.sensitivity,
-              );
-              if (!verification.matched) {
-                const line = formatRejectionPhrase(activeSettings, ownerNameRef.current);
-                void playVoiceTextWithFallback(line, activeSettings.voiceName);
-                onWakeRejectedRef.current(line, verification.score);
-                return;
-              }
-
-              stopRec();
-              stopRollingAudio();
-              emitWakeStatus({ status: "paused", reason: "Paused while Aura is speaking" });
-              onWakeMatchRef.current(matchedPhrase, verification.score);
-              return;
+            const result = event.results[i];
+            if (!result) continue;
+            const altCount = Math.min(5, Math.max(1, result.length || 1));
+            const candidates: string[] = [];
+            for (let altIdx = 0; altIdx < altCount; altIdx += 1) {
+              const t = result[altIdx]?.transcript;
+              if (t) candidates.push(t);
             }
-
-            stopRec();
-            stopRollingAudio();
-            emitWakeStatus({ status: "paused", reason: "Paused while Aura is speaking" });
-            onWakeMatchRef.current(matchedPhrase);
-            return;
+            if (candidates.length === 0) continue;
+            const matched = handleWakeCandidates(candidates, undefined, stopRec);
+            if (matched) return;
           }
         };
 
@@ -368,12 +564,7 @@ export function useAuraWakeWord({
             cancelled = true;
             stopRec();
             stopRollingAudio();
-            emitWakeStatus({
-              status: "mic-denied",
-              reason: Capacitor.isNativePlatform()
-                ? "Unsupported or denied in Android WebView"
-                : "Microphone denied",
-            });
+            emitWakeStatus({ status: "mic-denied", reason: "Microphone denied" });
             return;
           }
           if (code === "audio-capture") {

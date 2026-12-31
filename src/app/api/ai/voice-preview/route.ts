@@ -4,6 +4,7 @@ import { createClient } from "@/lib/data/supabase/server";
 import {
   AURA_VOICE_PRESETS,
   isValidGeminiLiveVoice,
+  resolveGeminiLivePrebuiltVoice,
   type GeminiLiveVoiceName,
 } from "@/lib/voice-settings";
 
@@ -118,7 +119,7 @@ async function synthesizeVoiceWav(
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: {
-                  voiceName,
+                  voiceName: resolveGeminiLivePrebuiltVoice(voiceName),
                 },
               },
             },

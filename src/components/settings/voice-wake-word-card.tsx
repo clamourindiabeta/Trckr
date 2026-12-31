@@ -3,18 +3,31 @@
 import { Capacitor } from "@capacitor/core";
 import { useEffect, useRef, useState } from "react";
 import type { WakeWordStatusEvent, WakeWordStatusKind } from "@/hooks/use-aura-wake-word";
+import { resolveApiUrl } from "@/lib/api-url";
 import { saveVoiceSettingsAction } from "@/lib/data/profile-actions";
+import {
+  getCachedRoastAudio,
+  installSharedAudioUnlock,
+  prefetchAllRoastPhrases,
+  prefetchRoastAudio,
+  putCachedRoastAudio,
+  resumeSharedAudioContext,
+  speakOnDeviceFast,
+} from "@/lib/voice-audio-cache";
 import { checkMicrophonePermission, requestMicrophonePermission } from "@/lib/microphone";
 import { cn } from "@/lib/utils/cn";
 import {
   AURA_VOICE_PRESETS,
   averageVoiceprints,
+  computeDynamicVoiceGain,
   DEFAULT_REJECTION_PHRASES,
   DEFAULT_WAKE_PHRASES,
   extractVoiceprintVector,
   formatRejectionPhrase,
+  measureSignalRms,
   normalizeVoiceSettings,
   playVoiceTextWithFallback,
+  QUIET_VOICE_AUDIO_CONSTRAINTS,
   speakWithSelectedVoice,
   VOICE_SENSITIVITY_THRESHOLDS,
   writeVoiceSettingsLocal,
@@ -55,6 +68,7 @@ export function VoiceWakeWordCard({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const roastAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewBlobUrlsRef = useRef<Map<GeminiLiveVoiceName, string>>(new Map());
+  const previewBuffersRef = useRef<Map<GeminiLiveVoiceName, ArrayBuffer>>(new Map());
   const unlockAudioCtxRef = useRef<AudioContext | null>(null);
 
   // Voiceprint enrollment state
@@ -68,10 +82,15 @@ export function VoiceWakeWordCard({
 
   const ownerLabel = displayName.trim() || "boss";
 
-  // Keep localStorage mirror synced on mount so live voice client has the latest server prefs.
+  // Keep localStorage mirror synced on mount & pre-warm roast audio cache in background.
   useEffect(() => {
-    writeVoiceSettingsLocal(normalizeVoiceSettings(initialSettings));
-  }, [initialSettings]);
+    installSharedAudioUnlock();
+    const clean = normalizeVoiceSettings(initialSettings);
+    writeVoiceSettingsLocal(clean);
+    if (clean.roastModeEnabled) {
+      void prefetchAllRoastPhrases(clean.voiceName, clean.rejectionPhrases, ownerLabel);
+    }
+  }, [initialSettings, ownerLabel]);
 
   useEffect(() => {
     const blobMap = previewBlobUrlsRef.current;
@@ -121,6 +140,41 @@ export function VoiceWakeWordCard({
     if (!settings.wakeEnabled) return;
     let cancelled = false;
     const evaluate = async () => {
+      if (Capacitor.isNativePlatform()) {
+        try {
+          const { SpeechRecognition } = await import(
+            "@capacitor-community/speech-recognition"
+          );
+          const avail = await SpeechRecognition.available();
+          if (cancelled) return;
+          if (!avail.available) {
+            setWakeStatus("unsupported");
+            setWakeReason("Native speech recognition is unavailable on this device.");
+            return;
+          }
+          const perm = await SpeechRecognition.checkPermissions();
+          if (cancelled) return;
+          if (perm.speechRecognition === "granted") {
+            setWakeStatus("listening");
+            setWakeReason("Listening (native Android)...");
+          } else if (perm.speechRecognition === "denied") {
+            setWakeStatus("mic-denied");
+            setWakeReason("Microphone permission denied in Android settings.");
+          } else {
+            setWakeStatus("mic-required");
+            setWakeReason("Mic permission required");
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setWakeStatus("unsupported");
+            setWakeReason(
+              err instanceof Error ? err.message : "Native speech plugin failed to load.",
+            );
+          }
+        }
+        return;
+      }
+
       const hasSpeechRec =
         typeof window !== "undefined" &&
         Boolean(
@@ -132,11 +186,7 @@ export function VoiceWakeWordCard({
       if (!hasSpeechRec) {
         if (!cancelled) {
           setWakeStatus("unsupported");
-          setWakeReason(
-            Capacitor.isNativePlatform()
-              ? "Unsupported in Android WebView (tap Live mic)"
-              : "Unsupported in this browser",
-          );
+          setWakeReason("Unsupported in this browser");
         }
         return;
       }
@@ -201,7 +251,12 @@ export function VoiceWakeWordCard({
   };
 
   const handleSelectVoice = (voiceName: GeminiLiveVoiceName) => {
-    void persist({ ...settings, voiceName }, `Voice set to ${voiceName}.`);
+    const preset = AURA_VOICE_PRESETS.find((v) => v.id === voiceName);
+    void persist({ ...settings, voiceName }, `Voice set to ${preset?.label ?? voiceName}.`);
+    // Pre-fetch saved roast phrases for the newly selected voice so playback is instant.
+    if (settings.roastModeEnabled) {
+      void prefetchAllRoastPhrases(voiceName, settings.rejectionPhrases, ownerLabel);
+    }
   };
 
   const handlePreviewVoice = async (voiceName: GeminiLiveVoiceName) => {
@@ -235,47 +290,108 @@ export function VoiceWakeWordCard({
     setPreviewingVoice(null);
 
     try {
-      let audioUrl = previewBlobUrlsRef.current.get(voiceName);
-      if (!audioUrl) {
-        const res = await fetch(`/api/ai/voice-preview?voice=${encodeURIComponent(voiceName)}`);
-        if (!res.ok) {
-          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+      const cachedEntry = await getCachedRoastAudio(voiceName, preset.sampleLine);
+      let audioUrl = cachedEntry?.blobUrl ?? previewBlobUrlsRef.current.get(voiceName);
+      let rawBuffer = cachedEntry?.buffer ?? previewBuffersRef.current.get(voiceName);
+
+      if (!audioUrl || !rawBuffer) {
+        const res = await fetch(resolveApiUrl("/api/tts"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            voiceId: preset.elevenLabsVoiceId ?? voiceName,
+            text: preset.sampleLine,
+          }),
+        });
+        const contentType = res.headers.get("content-type") || "";
+        if (!res.ok || contentType.includes("application/json")) {
+          const errJson = (await res.json().catch(() => ({}))) as {
+            fallback?: boolean;
+            error?: string;
+          };
           throw new Error(errJson.error || `HTTP ${res.status}`);
         }
-        const blob = await res.blob();
-        audioUrl = URL.createObjectURL(blob);
-        previewBlobUrlsRef.current.set(voiceName, audioUrl);
+        rawBuffer = await res.arrayBuffer();
+        if (rawBuffer.byteLength === 0) {
+          throw new Error("Server returned empty audio file.");
+        }
+        const mimeType = contentType.includes("wav") ? "audio/wav" : "audio/mpeg";
+        const stored = await putCachedRoastAudio(voiceName, preset.sampleLine, rawBuffer, mimeType);
+        audioUrl = stored?.blobUrl;
+        if (!audioUrl) {
+          const blob = new Blob([rawBuffer], { type: mimeType });
+          audioUrl = URL.createObjectURL(blob);
+          previewBlobUrlsRef.current.set(voiceName, audioUrl);
+        }
+        previewBuffersRef.current.set(voiceName, rawBuffer);
       }
 
       const audio = new Audio(audioUrl);
       audio.setAttribute("playsinline", "true");
       audio.setAttribute("webkit-playsinline", "true");
       audio.preload = "auto";
+      audio.load();
       previewAudioRef.current = audio;
 
       audio.onended = () => setPreviewingVoice(null);
       audio.onerror = () => {
         setPreviewingVoice(null);
-        onNotify(`Error: Could not play ${voiceName} preview audio.`, "error");
+        // Clear stale cached blob URL if WebView failed to decode it.
+        const cachedUrl = previewBlobUrlsRef.current.get(voiceName);
+        if (cachedUrl) {
+          URL.revokeObjectURL(cachedUrl);
+          previewBlobUrlsRef.current.delete(voiceName);
+          previewBuffersRef.current.delete(voiceName);
+        }
+        onNotify(`Error: Could not decode ${preset.label} preview audio.`, "error");
       };
 
       setPreviewLoading(null);
       setPreviewingVoice(voiceName);
-      await audio.play();
+      try {
+        await audio.play();
+      } catch (playErr) {
+        // Android WebView fallback: decode MP3/WAV bytes directly into unlocked AudioContext.
+        const ctx = unlockAudioCtxRef.current ?? (await resumeSharedAudioContext());
+        if (ctx && ctx.state !== "closed" && rawBuffer) {
+          if (ctx.state === "suspended") {
+            await ctx.resume().catch(() => undefined);
+          }
+          const decoded = await ctx.decodeAudioData(rawBuffer.slice(0));
+          const bufSource = ctx.createBufferSource();
+          bufSource.buffer = decoded;
+          bufSource.connect(ctx.destination);
+          bufSource.onended = () => setPreviewingVoice(null);
+          bufSource.start(0);
+          return;
+        }
+        throw playErr;
+      }
     } catch (err) {
       setPreviewLoading(null);
-      // Graceful fallback to speechSynthesis on desktop browsers if TTS route is offline.
+      // Graceful fallback directly to on-device TTS when /api/tts signals fallback or fails.
+      const nativeOk = await speakOnDeviceFast(preset.sampleLine, {
+        lang: "en-IN",
+        rate: preset.rate,
+        pitch: preset.pitch,
+        onEnd: () => setPreviewingVoice(null),
+        onError: () => setPreviewingVoice(null),
+      });
+      if (nativeOk) {
+        setPreviewingVoice(voiceName);
+        return;
+      }
       const fallbackOk = speakWithSelectedVoice(preset.sampleLine, voiceName, {
         onEnd: () => setPreviewingVoice(null),
         onError: () => setPreviewingVoice(null),
       });
-      if (fallbackOk && !Capacitor.isNativePlatform()) {
+      if (fallbackOk) {
         setPreviewingVoice(voiceName);
         return;
       }
       setPreviewingVoice(null);
       const reason = err instanceof Error ? err.message : "Playback failed";
-      onNotify(`Error previewing ${voiceName}: ${reason}`, "error");
+      onNotify(`Error previewing ${preset.label}: ${reason}`, "error");
     }
   };
 
@@ -316,6 +432,8 @@ export function VoiceWakeWordCard({
     const clean = newRejection.trim().slice(0, 160);
     if (!clean) return;
     setNewRejection("");
+    const resolved = clean.replace(/\{username\}/gi, ownerLabel);
+    void prefetchRoastAudio(settings.voiceName, resolved);
     void persist(
       {
         ...settings,
@@ -354,10 +472,13 @@ export function VoiceWakeWordCard({
     );
     setEditingRejectionIdx(null);
     setEditingRejectionText("");
+    void prefetchRoastAudio(settings.voiceName, clean.replace(/\{username\}/gi, ownerLabel));
     void persist({ ...settings, rejectionPhrases: next }, "Roast phrase updated.");
   };
 
   const ensureUnlockedAudioCtx = async (): Promise<AudioContext | null> => {
+    const shared = await resumeSharedAudioContext();
+    if (shared) return shared;
     try {
       const AudioCtx =
         window.AudioContext ||
@@ -410,11 +531,14 @@ export function VoiceWakeWordCard({
     }
 
     setEnrollStatus(promptLabel);
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await navigator.mediaDevices.getUserMedia(QUIET_VOICE_AUDIO_CONSTRAINTS);
     const ctx = new AudioCtx();
     if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
 
     const source = ctx.createMediaStreamSource(stream);
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = 1.8;
+
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = 0.65;
@@ -453,12 +577,16 @@ export function VoiceWakeWordCard({
     processor.onaudioprocess = (ev) => {
       if (finished) return;
       const data = ev.inputBuffer.getChannelData(0);
+      const rms = measureSignalRms(data);
+      const targetGain = computeDynamicVoiceGain(rms);
+      gainNode.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
       const copy = new Float32Array(data.length);
       copy.set(data);
       chunks.push(copy);
     };
 
-    source.connect(analyser);
+    source.connect(gainNode);
+    gainNode.connect(analyser);
     analyser.connect(processor);
     processor.connect(silentGain);
     silentGain.connect(ctx.destination);
@@ -472,6 +600,7 @@ export function VoiceWakeWordCard({
       try {
         processor.disconnect();
         analyser.disconnect();
+        gainNode.disconnect();
         source.disconnect();
       } catch {
         // Ignore.
@@ -538,9 +667,9 @@ export function VoiceWakeWordCard({
     setCompletedSamples(0);
 
     const prompts = [
-      'Sample 1/3: Say "Hey Aura" clearly now…',
-      'Sample 2/3: Say "I feel the Aura" clearly now…',
-      'Sample 3/3: Say "Hey Aura" one more time…',
+      'Sample 1/3 (Normal voice): Say "Hey Aura" clearly…',
+      'Sample 2/3 (Soft / low voice): Say "Hey Aura" quietly…',
+      'Sample 3/3 (Fast or different tone): Say "Hey Aura" your own way…',
     ];
 
     try {
@@ -563,15 +692,16 @@ export function VoiceWakeWordCard({
 
       if (cancelEnrollRef.current) return;
       const avg = averageVoiceprints(vectors);
-      setEnrollStatus("Voiceprint saved ✓ Owner Voice Lock is active.");
+      setEnrollStatus("Voiceprint saved ✓ Multi-tone Owner Voice Lock is active.");
       await persist(
         {
           ...settings,
           ownerVoiceprint: avg,
+          ownerVoiceprints: vectors,
           voiceprintSampleCount: vectors.length,
           voiceLockEnabled: true,
         },
-        "Voiceprint saved ✓ Owner Voice Lock enabled!",
+        "Multi-tone voiceprint saved ✓ Owner Voice Lock enabled!",
       );
     } catch (err) {
       if (cancelEnrollRef.current) return;
@@ -591,6 +721,7 @@ export function VoiceWakeWordCard({
       {
         ...settings,
         ownerVoiceprint: null,
+        ownerVoiceprints: null,
         voiceprintSampleCount: 0,
         voiceLockEnabled: false,
       },
@@ -619,10 +750,10 @@ export function VoiceWakeWordCard({
         ) : null}
       </div>
 
-      {/* 1. Assistant Voice Picker */}
+      {/* 1. Assistant Voice Picker (balanced 2x3 grid) */}
       <div className="flex flex-col gap-2.5">
         <p className="text-xs font-semibold text-ink">Assistant Voice</p>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {AURA_VOICE_PRESETS.map((preset) => {
             const active = settings.voiceName === preset.id;
             const previewing = previewingVoice === preset.id;
@@ -643,11 +774,18 @@ export function VoiceWakeWordCard({
                 >
                   <div className="flex w-full items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-ink">{preset.label}</span>
-                    {active ? (
-                      <span className="rounded-full bg-[var(--accent-primary)] px-2 py-0.5 text-[10px] font-semibold text-white">
-                        Active
-                      </span>
-                    ) : null}
+                    <div className="flex items-center gap-1.5">
+                      {preset.provider === "elevenlabs" ? (
+                        <span className="rounded-full bg-paper px-2 py-0.5 text-[10px] font-medium text-muted ring-1 ring-divider/70">
+                          ElevenLabs
+                        </span>
+                      ) : null}
+                      {active ? (
+                        <span className="rounded-full bg-[var(--accent-primary)] px-2 py-0.5 text-[10px] font-semibold text-white">
+                          Active
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                   <span className="mt-0.5 text-[11px] text-muted">{preset.tone}</span>
                 </button>
@@ -708,7 +846,7 @@ export function VoiceWakeWordCard({
                   />
                   <span>
                     {wakeStatus === "listening"
-                      ? "Listening…"
+                      ? wakeReason || "Listening…"
                       : wakeReason ||
                         (wakeStatus === "restarting"
                           ? "Restarting…"
@@ -718,7 +856,7 @@ export function VoiceWakeWordCard({
                               ? "Mic permission required"
                               : wakeStatus === "mic-denied"
                                 ? "Microphone denied"
-                                : "Unsupported in WebView")}
+                                : "Speech recognition unavailable")}
                   </span>
                 </span>
                 {lastHeard ? (
@@ -737,14 +875,50 @@ export function VoiceWakeWordCard({
             onClick={async () => {
               const turningOn = !settings.wakeEnabled;
               if (turningOn) {
-                const perm = await requestMicrophonePermission();
-                if (perm !== "granted") {
-                  setWakeStatus(perm === "denied" ? "mic-denied" : "mic-required");
-                  setWakeReason(
-                    perm === "denied" ? "Microphone denied" : "Mic permission required",
-                  );
-                  onNotify("Allow microphone access to enable Wake Word.", "error");
-                  return;
+                if (Capacitor.isNativePlatform()) {
+                  try {
+                    const { SpeechRecognition } = await import(
+                      "@capacitor-community/speech-recognition"
+                    );
+                    const avail = await SpeechRecognition.available();
+                    if (!avail.available) {
+                      setWakeStatus("unsupported");
+                      setWakeReason("Native speech recognition is unavailable on this device.");
+                      onNotify("Speech recognition is unavailable on this device.", "error");
+                      return;
+                    }
+                    const perm = await SpeechRecognition.requestPermissions();
+                    if (perm.speechRecognition !== "granted") {
+                      setWakeStatus(
+                        perm.speechRecognition === "denied" ? "mic-denied" : "mic-required",
+                      );
+                      setWakeReason(
+                        perm.speechRecognition === "denied"
+                          ? "Microphone permission denied in Android settings."
+                          : "Mic permission required",
+                      );
+                      onNotify("Allow microphone access to enable Wake Word.", "error");
+                      return;
+                    }
+                    setWakeStatus("listening");
+                    setWakeReason("Listening (native Android)...");
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : "Failed to initialize speech plugin.";
+                    setWakeStatus("unsupported");
+                    setWakeReason(msg);
+                    onNotify(msg, "error");
+                    return;
+                  }
+                } else {
+                  const perm = await requestMicrophonePermission();
+                  if (perm !== "granted") {
+                    setWakeStatus(perm === "denied" ? "mic-denied" : "mic-required");
+                    setWakeReason(
+                      perm === "denied" ? "Microphone denied" : "Mic permission required",
+                    );
+                    onNotify("Allow microphone access to enable Wake Word.", "error");
+                    return;
+                  }
                 }
               }
               void persist(
@@ -834,8 +1008,8 @@ export function VoiceWakeWordCard({
             </p>
             <p className="mt-0.5 text-[11px] text-muted">
               {settings.ownerVoiceprint
-                ? `Voiceprint enrolled (${settings.voiceprintSampleCount} samples). Only your voice unlocks Aura Live.`
-                : "Record 3 short samples so Aura only responds to your voice."}
+                ? `Multi-tone voiceprint enrolled (${settings.ownerVoiceprints?.length ?? settings.voiceprintSampleCount} samples). Matches normal, soft, and varied tones.`
+                : "Record 3 varied samples (normal, soft/low, fast/different tone) so Aura recognizes you effortlessly."}
             </p>
           </div>
           <button

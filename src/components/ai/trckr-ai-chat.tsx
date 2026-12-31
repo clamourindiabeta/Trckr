@@ -28,6 +28,9 @@ import { ToastViewport } from "@/components/ui/toast";
 import { useBuddyName } from "@/hooks/use-buddy-name";
 import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
 import { useToast } from "@/hooks/use-toast";
+import { resolveApiUrl } from "@/lib/api-url";
+import { getSharedAudioContext } from "@/lib/voice-audio-cache";
+import { playVoiceTextWithFallback, readVoiceSettingsLocal } from "@/lib/voice-settings";
 import type { ExecutedActionChip } from "@/lib/ai/agent-tools";
 import {
   buildProtocolPdfArtifact,
@@ -1202,6 +1205,8 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
   const langMenuRef = useRef<HTMLDivElement>(null);
   const dragDepthRef = useRef(0);
   const speechBaseTextRef = useRef("");
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const lastInputFromVoiceRef = useRef(false);
   const liveVoice = useAuraLive();
   const isDark = chatTheme === "dark";
   const isMobileViewport = useSyncExternalStore(
@@ -1277,10 +1282,21 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
     }
     stopSpeech();
     speechBaseTextRef.current = input.trimEnd();
+    lastInputFromVoiceRef.current = true;
     speech.start();
   };
 
   const stopSpeech = () => {
+    try {
+      ttsAudioRef.current?.pause();
+    } catch {
+      // Ignore audio pause errors.
+    }
+    if (typeof window !== "undefined" && Capacitor.isNativePlatform()) {
+      void import("@capacitor-community/text-to-speech")
+        .then(({ TextToSpeech }) => TextToSpeech.stop().catch(() => undefined))
+        .catch(() => undefined);
+    }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -2180,10 +2196,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
   };
 
   const handleListen = (msg: ChatMessage) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      show({ message: "Read aloud is not supported in this browser.", tone: "error" });
-      return;
-    }
+    if (typeof window === "undefined") return;
 
     if (speakingId === msg.id) {
       stopSpeech();
@@ -2194,19 +2207,24 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
     if (!spokenText) return;
 
     stopSpeech();
-
-    const utterance = new SpeechSynthesisUtterance(spokenText);
-    utterance.rate = 1;
-    utterance.pitch = 1;
-    utterance.onend = () => {
-      setSpeakingId((cur) => (cur === msg.id ? null : cur));
-    };
-    utterance.onerror = () => {
-      setSpeakingId((cur) => (cur === msg.id ? null : cur));
-    };
-
+    const activeVoice = readVoiceSettingsLocal().voiceName;
     setSpeakingId(msg.id);
-    window.speechSynthesis.speak(utterance);
+
+    void playVoiceTextWithFallback(spokenText, activeVoice, {
+      audioCtx: getSharedAudioContext(),
+      audioRef: ttsAudioRef,
+      onStart: () => {
+        setSpeakingId(msg.id);
+      },
+      onEnd: () => {
+        setSpeakingId((cur) => (cur === msg.id ? null : cur));
+      },
+      onError: () => {
+        setSpeakingId((cur) => (cur === msg.id ? null : cur));
+        show({ message: "Read aloud is temporarily unavailable.", tone: "error" });
+      },
+      timeoutMs: 1200,
+    });
   };
 
   const streamAssistantTurn = async (
@@ -2236,7 +2254,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
     }));
 
     try {
-      const res = await fetch("/api/ai/chat", {
+      const res = await fetch(resolveApiUrl("/api/ai/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -2368,7 +2386,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
             typeof document !== "undefined" &&
             (document.visibilityState === "hidden" || !document.hasFocus())
           ) {
-            void fetch("/api/notifications/ai-complete", {
+            void fetch(resolveApiUrl("/api/notifications/ai-complete"), {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
@@ -2390,6 +2408,29 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                 : m,
             ),
           );
+          // Auto-speak reply with the selected Assistant Voice (Ash / ElevenLabs cached or fallback)
+          // when the prompt was triggered via voice input.
+          const shouldAutoSpeak = lastInputFromVoiceRef.current;
+          lastInputFromVoiceRef.current = false;
+          if (
+            shouldAutoSpeak &&
+            finalText &&
+            typeof document !== "undefined" &&
+            document.visibilityState === "visible"
+          ) {
+            const spokenReply = markdownToSpeechText(finalText);
+            if (spokenReply) {
+              const activeVoice = readVoiceSettingsLocal().voiceName;
+              setSpeakingId(assistantId);
+              void playVoiceTextWithFallback(spokenReply, activeVoice, {
+                audioCtx: getSharedAudioContext(),
+                audioRef: ttsAudioRef,
+                onEnd: () => setSpeakingId((cur) => (cur === assistantId ? null : cur)),
+                onError: () => setSpeakingId((cur) => (cur === assistantId ? null : cur)),
+                timeoutMs: 1200,
+              });
+            }
+          }
           // Automatically open the preview panel for the newest code block or generated PDF.
           if (finalText) {
             const finishedArtifacts = extractArtifactsFromMessage(
@@ -2511,7 +2552,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
     ]);
 
     try {
-      const res = await fetch("/api/generate-video", {
+      const res = await fetch(resolveApiUrl("/api/generate-video"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -2666,7 +2707,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
     ]);
 
     try {
-      const res = await fetch("/api/aura/generate-image", {
+      const res = await fetch(resolveApiUrl("/api/aura/generate-image"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -2845,7 +2886,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
       focusComposerSoon();
 
       try {
-        const res = await fetch("/api/ai/pdf-export", {
+        const res = await fetch(resolveApiUrl("/api/ai/pdf-export"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -2992,7 +3033,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
       focusComposerSoon();
 
       try {
-        const res = await fetch("/api/ai/ppt-export", {
+        const res = await fetch(resolveApiUrl("/api/ai/ppt-export"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

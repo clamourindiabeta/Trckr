@@ -1,3 +1,13 @@
+import {
+  clearExclusiveRoastAbort,
+  getCachedRoastAudio,
+  playCachedAudioEntry,
+  prefetchRoastAudio,
+  resumeSharedAudioContext,
+  speakOnDeviceFast,
+  startExclusiveRoastAbort,
+} from "@/lib/voice-audio-cache";
+
 // Shared voice picker, wake-word, speaker-verification (voiceprint), and rejection-phrase
 // configuration. Client- and server-safe (no server imports or secrets).
 
@@ -7,15 +17,21 @@ export const GEMINI_LIVE_VOICE_NAMES = [
   "Charon",
   "Kore",
   "Fenrir",
+  "Ash",
 ] as const;
 
 export type GeminiLiveVoiceName = (typeof GEMINI_LIVE_VOICE_NAMES)[number];
+export type GeminiNativeVoiceName = "Aoede" | "Puck" | "Charon" | "Kore" | "Fenrir";
 
 export interface VoicePresetOption {
   id: GeminiLiveVoiceName;
   label: string;
   tone: string;
   sampleLine: string;
+  /** Optional provider badge (e.g. ElevenLabs for Ash). */
+  provider?: "elevenlabs" | "gemini";
+  /** Optional ElevenLabs voice ID for instant override/swap. */
+  elevenLabsVoiceId?: string;
   /** Subtle fallback pitch/rate hints for browser speechSynthesis preview/TTS. */
   pitch: number;
   rate: number;
@@ -25,16 +41,16 @@ export interface VoicePresetOption {
 export const AURA_VOICE_PRESETS: ReadonlyArray<VoicePresetOption> = [
   {
     id: "Aoede",
-    label: "Aoede",
+    label: "Maya",
     tone: "Warm, calm & natural",
-    sampleLine: "Hey! I'm Aura. Everything in your workspace is ready whenever you are.",
+    sampleLine: "Hey! I'm Maya. Everything in your workspace is ready whenever you are.",
     pitch: 1.05,
     rate: 1.0,
     preferGender: "female",
   },
   {
     id: "Puck",
-    label: "Puck",
+    label: "Leo",
     tone: "Upbeat, quick & lively",
     sampleLine: "Hey there! Ready to knock out today's goals and keep the streak alive?",
     pitch: 1.12,
@@ -43,7 +59,7 @@ export const AURA_VOICE_PRESETS: ReadonlyArray<VoicePresetOption> = [
   },
   {
     id: "Charon",
-    label: "Charon",
+    label: "Orion",
     tone: "Deep, steady & focused",
     sampleLine: "Good to hear you. Tell me what you want to schedule or check off next.",
     pitch: 0.85,
@@ -52,7 +68,7 @@ export const AURA_VOICE_PRESETS: ReadonlyArray<VoicePresetOption> = [
   },
   {
     id: "Kore",
-    label: "Kore",
+    label: "Clara",
     tone: "Crisp, clear & composed",
     sampleLine: "Aura Live is active. Ask me anything about your tasks, habits, or calendar.",
     pitch: 1.0,
@@ -61,14 +77,35 @@ export const AURA_VOICE_PRESETS: ReadonlyArray<VoicePresetOption> = [
   },
   {
     id: "Fenrir",
-    label: "Fenrir",
+    label: "Rex",
     tone: "Bold, energetic & sharp",
     sampleLine: "Let's move. Say the word and I'll handle your tasks and schedule.",
     pitch: 0.92,
     rate: 1.05,
     preferGender: "male",
   },
+  {
+    id: "Ash",
+    label: "Ash",
+    tone: "Soft, graceful & expressive",
+    sampleLine: "Hey, I'm Ash. Everything is ready whenever you want to talk.",
+    provider: "elevenlabs",
+    elevenLabsVoiceId: "EXAVITQu4vr4xnSDxMaL",
+    pitch: 1.04,
+    rate: 0.98,
+    preferGender: "female",
+  },
 ];
+
+/**
+ * Maps any Aura voice preset (including ElevenLabs-only `Ash`) to a valid
+ * Gemini Live prebuilt voice name so live WebSocket sessions never error.
+ */
+export function resolveGeminiLivePrebuiltVoice(
+  voiceName: GeminiLiveVoiceName,
+): GeminiNativeVoiceName {
+  return voiceName === "Ash" ? "Aoede" : voiceName;
+}
 
 export type VoiceLockSensitivity = "strict" | "balanced" | "relaxed";
 
@@ -84,13 +121,24 @@ export interface WakePhraseItem {
   enabled: boolean;
 }
 
+export const QUIET_VOICE_AUDIO_CONSTRAINTS: MediaStreamConstraints = {
+  audio: {
+    echoCancellation: true,
+    noiseSuppression: false,
+    autoGainControl: true,
+  },
+};
+
 export interface AuraVoiceSettings {
   voiceName: GeminiLiveVoiceName;
   wakeEnabled: boolean;
   wakePhrases: WakePhraseItem[];
   voiceLockEnabled: boolean;
   sensitivity: VoiceLockSensitivity;
+  /** Averaged owner voiceprint vector (kept for backwards compatibility). */
   ownerVoiceprint: number[] | null;
+  /** Individual enrolled multi-style vectors (normal, soft/low, fast/loud). */
+  ownerVoiceprints: number[][] | null;
   voiceprintSampleCount: number;
   roastModeEnabled: boolean;
   rejectionPhrases: string[];
@@ -119,6 +167,7 @@ export const DEFAULT_VOICE_SETTINGS: AuraVoiceSettings = {
   voiceLockEnabled: false,
   sensitivity: "balanced",
   ownerVoiceprint: null,
+  ownerVoiceprints: null,
   voiceprintSampleCount: 0,
   roastModeEnabled: true,
   rejectionPhrases: [...DEFAULT_REJECTION_PHRASES],
@@ -180,13 +229,32 @@ export function normalizeVoiceSettings(raw: unknown): AuraVoiceSettings {
       ? obj.sensitivity
       : "balanced";
 
+  const isValidVector = (v: unknown): v is number[] =>
+    Array.isArray(v) &&
+    v.length === VOICEPRINT_VECTOR_LENGTH &&
+    v.every((n) => typeof n === "number" && Number.isFinite(n));
+
+  let ownerVoiceprints: number[][] | null = null;
+  if (Array.isArray(obj.ownerVoiceprints)) {
+    const validList = obj.ownerVoiceprints
+      .filter(isValidVector)
+      .slice(0, 6)
+      .map((vec) => normalizeVector(vec));
+    if (validList.length > 0) {
+      ownerVoiceprints = validList;
+    }
+  }
+
   let ownerVoiceprint: number[] | null = null;
-  if (
-    Array.isArray(obj.ownerVoiceprint) &&
-    obj.ownerVoiceprint.length === VOICEPRINT_VECTOR_LENGTH &&
-    obj.ownerVoiceprint.every((n) => typeof n === "number" && Number.isFinite(n))
-  ) {
+  if (isValidVector(obj.ownerVoiceprint)) {
     ownerVoiceprint = normalizeVector(obj.ownerVoiceprint);
+  }
+
+  // Keep single average vector and multi-style vector array strictly synchronized.
+  if (!ownerVoiceprints && ownerVoiceprint) {
+    ownerVoiceprints = [ownerVoiceprint];
+  } else if (ownerVoiceprints && !ownerVoiceprint) {
+    ownerVoiceprint = averageVoiceprints(ownerVoiceprints);
   }
 
   const voiceprintSampleCount =
@@ -194,8 +262,8 @@ export function normalizeVoiceSettings(raw: unknown): AuraVoiceSettings {
     typeof obj.voiceprintSampleCount === "number" &&
     Number.isFinite(obj.voiceprintSampleCount)
       ? Math.max(0, Math.min(20, Math.round(obj.voiceprintSampleCount)))
-      : ownerVoiceprint
-        ? 3
+      : ownerVoiceprints
+        ? ownerVoiceprints.length
         : 0;
 
   const voiceLockEnabled = Boolean(obj.voiceLockEnabled) && ownerVoiceprint !== null;
@@ -220,6 +288,7 @@ export function normalizeVoiceSettings(raw: unknown): AuraVoiceSettings {
     voiceLockEnabled,
     sensitivity,
     ownerVoiceprint,
+    ownerVoiceprints,
     voiceprintSampleCount,
     roastModeEnabled,
     rejectionPhrases,
@@ -258,38 +327,135 @@ export function writeVoiceSettingsLocal(next: AuraVoiceSettings): void {
   );
 }
 
+const HEY_AURA_ALIASES: ReadonlyArray<string> = [
+  "hey aura",
+  "hey ora",
+  "hey order",
+  "hey laura",
+  "hey aurora",
+  "hey are a",
+  "hey or a",
+  "hey error",
+  "a aura",
+  "he aura",
+  "ok aura",
+  "hi aura",
+  "hay aura",
+  "hey auraa",
+];
+
+const I_FEEL_THE_AURA_ALIASES: ReadonlyArray<string> = [
+  "i feel the aura",
+  "i feel the order",
+  "i feel the ora",
+  "feel the aura",
+  "i feel aura",
+  "i feel laura",
+  "i feel the auraa",
+];
+
+function normalizePhraseText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u201C\u201D'"`]/g, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = new Array<number>(n + 1);
+  let curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j += 1) prev[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j += 1) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(
+        (prev[j] ?? 0) + 1,
+        (curr[j - 1] ?? 0) + 1,
+        (prev[j - 1] ?? 0) + cost,
+      );
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n] ?? Math.max(m, n);
+}
+
+function slidingWindowFuzzyMatch(
+  transcriptWords: ReadonlyArray<string>,
+  target: string,
+  minSimilarity = 0.75,
+): boolean {
+  if (target.length < 4 || transcriptWords.length === 0) return false;
+  const targetWordCount = target.split(" ").length;
+  const winSizes = Array.from(
+    new Set(
+      [targetWordCount, targetWordCount - 1, targetWordCount + 1].filter(
+        (s) => s >= 1 && s <= transcriptWords.length,
+      ),
+    ),
+  );
+  for (const winSize of winSizes) {
+    for (let start = 0; start + winSize <= transcriptWords.length; start += 1) {
+      const candidate = transcriptWords.slice(start, start + winSize).join(" ");
+      const maxLen = Math.max(candidate.length, target.length);
+      if (maxLen === 0) continue;
+      // Fast length-difference prune before running DP edit distance.
+      if (Math.abs(candidate.length - target.length) / maxLen > 1 - minSimilarity) {
+        continue;
+      }
+      const dist = levenshteinDistance(candidate, target);
+      const sim = 1 - dist / maxLen;
+      if (sim >= minSimilarity) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
- * Fuzzy case-insensitive wake-phrase matcher against the user's configured enabled phrases.
+ * Fast, phonetic-alias + Levenshtein fuzzy wake-phrase matcher against the user's
+ * enabled phrases. Works on interim transcripts and ignores punctuation/curly quotes.
  */
 export function matchConfiguredWakePhrase(
   transcript: string,
   phrases: ReadonlyArray<WakePhraseItem>,
 ): string | null {
-  const normalized = transcript
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const normalized = normalizePhraseText(transcript);
   if (!normalized) return null;
+  const transcriptWords = normalized.split(" ");
 
   for (const item of phrases) {
     if (!item.enabled) continue;
-    const target = item.phrase
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const target = normalizePhraseText(item.phrase);
     if (!target) continue;
+
+    // 1. Direct substring match (fastest path).
     if (normalized.includes(target)) return item.phrase;
 
-    // Minor Web Speech recognition fuzzy variants for default Aura phrases.
-    if (target === "hey aura" && /\b(?:hey|hay|hi)\s+(?:aura|ora|auraa|laura)\b/.test(normalized)) {
-      return item.phrase;
+    // 2. Phonetic alias checks for Aura's default phrases.
+    if (target === "hey aura") {
+      if (HEY_AURA_ALIASES.some((alias) => normalized.includes(alias))) {
+        return item.phrase;
+      }
     }
-    if (
-      target === "i feel the aura" &&
-      /\bi\s+feel\s+(?:the\s+)?(?:aura|ora|auraa)\b/.test(normalized)
-    ) {
+    if (target === "i feel the aura") {
+      if (I_FEEL_THE_AURA_ALIASES.some((alias) => normalized.includes(alias))) {
+        return item.phrase;
+      }
+    }
+
+    // 3. Sliding-window Levenshtein fuzzy match (similarity >= 0.75) for accents & styles.
+    if (slidingWindowFuzzyMatch(transcriptWords, target, 0.75)) {
       return item.phrase;
     }
   }
@@ -356,17 +522,80 @@ export function averageVoiceprints(vectors: ReadonlyArray<ReadonlyArray<number>>
   return normalizeVector(sum.map((v) => v / vectors.length));
 }
 
+export function measureSignalRms(samples: Float32Array): number {
+  if (!samples || samples.length === 0) return 0;
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = samples[i] ?? 0;
+    sumSq += s * s;
+  }
+  return Math.sqrt(sumSq / samples.length);
+}
+
+/**
+ * Computes a gentle dynamic gain factor (1.2x–2.0x) to boost soft/whispered voices
+ * while backing off on loud speech so peaks do not clip.
+ */
+export function computeDynamicVoiceGain(rms: number): number {
+  if (rms <= 0.015) return 2.0;
+  if (rms <= 0.04) return 1.8;
+  if (rms <= 0.09) return 1.6;
+  return 1.2;
+}
+
 export function verifyVoiceprint(
   probe: ReadonlyArray<number>,
   enrolled: ReadonlyArray<number>,
   sensitivity: VoiceLockSensitivity,
-): { matched: boolean; score: number; threshold: number } {
+  opts?: {
+    enrolledList?: ReadonlyArray<ReadonlyArray<number>> | null;
+    /** Raw/boosted RMS energy; enables gentle tolerance for quiet/whispered speech. */
+    inputRms?: number;
+  },
+): {
+  matched: boolean;
+  score: number;
+  threshold: number;
+  effectiveThreshold: number;
+  matchedSampleIndex: number;
+} {
   const threshold = VOICE_SENSITIVITY_THRESHOLDS[sensitivity];
-  const score = cosineSimilarity(probe, enrolled);
+  const isQuiet =
+    typeof opts?.inputRms === "number" &&
+    opts.inputRms > 0 &&
+    opts.inputRms < 0.045;
+  // Gentle quiet-speech tolerance so whispers aren't falsely rejected as an unknown speaker.
+  const effectiveThreshold = isQuiet
+    ? Math.max(0.62, Math.round((threshold - 0.05) * 100) / 100)
+    : threshold;
+
+  const candidates: ReadonlyArray<number>[] = [];
+  if (opts?.enrolledList && opts.enrolledList.length > 0) {
+    for (const vec of opts.enrolledList) {
+      if (vec && vec.length > 0) candidates.push(vec);
+    }
+  }
+  if (candidates.length === 0 && enrolled.length > 0) {
+    candidates.push(enrolled);
+  }
+
+  let bestScore = -1;
+  let bestIdx = -1;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const score = cosineSimilarity(probe, candidates[i]!);
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  const finalScore = bestScore < 0 ? 0 : Math.round(bestScore * 1000) / 1000;
   return {
-    matched: score >= threshold,
-    score: Math.round(score * 1000) / 1000,
+    matched: finalScore >= effectiveThreshold,
+    score: finalScore,
     threshold,
+    effectiveThreshold,
+    matchedSampleIndex: bestIdx,
   };
 }
 
@@ -447,11 +676,11 @@ export function extractVoiceprintVector(
     if (rms > maxRms) maxRms = rms;
   }
 
-  if (maxRms < 0.008) {
+  if (maxRms < 0.0035) {
     return null; // Too quiet / silence.
   }
 
-  const activeThreshold = Math.max(0.01, maxRms * 0.22);
+  const activeThreshold = Math.max(0.004, maxRms * 0.2);
   const bandAccum = new Array<number>(VOICE_BAND_FREQS_HZ.length).fill(0);
   const pitches: number[] = [];
   let zcrAccum = 0;
@@ -543,9 +772,13 @@ export function extractVoiceprintVector(
 }
 
 /**
- * Speaks arbitrary text using Aura's TTS endpoint (`/api/ai/voice-preview` POST)
- * with `<audio playsInline>` + unlocked `AudioContext` so playback works inside
- * Android WebView, falling back to `window.speechSynthesis` only if the API fails.
+ * Speaks arbitrary text **instantly**:
+ * 1. Checks local audio cache (`memoryCache` → `CacheStorage`) first for zero-delay playback.
+ * 2. If not cached yet, races the TTS API call against a `1200ms` timeout:
+ *    - If API finishes within `1200ms`, caches and plays the high-quality WAV immediately.
+ *    - Otherwise speaks immediately with on-device TTS (`@capacitor-community/text-to-speech`
+ *      on Android APK, `window.speechSynthesis` on web) while finishing the API fetch in the
+ *      background so the next trigger plays instantly from cache.
  */
 export async function playVoiceTextWithFallback(
   text: string,
@@ -558,7 +791,7 @@ export async function playVoiceTextWithFallback(
     onError?: (reason: string) => void;
     timeoutMs?: number;
   },
-): Promise<"tts" | "speech-synthesis" | "failed"> {
+): Promise<"cache" | "tts" | "native-tts" | "speech-synthesis" | "failed"> {
   if (typeof window === "undefined") {
     opts?.onError?.("Audio playback is unavailable.");
     return "failed";
@@ -569,110 +802,130 @@ export async function playVoiceTextWithFallback(
     return "failed";
   }
 
-  // Stop any previously playing clip cleanly.
+  // Abort any overlapping/slow previous roast request so rapid triggers never queue up.
+  const abortController = startExclusiveRoastAbort();
   try {
     opts?.audioRef?.current?.pause();
   } catch {
     // Ignore.
   }
 
-  // Unlock/resume AudioContext synchronously inside the user tap gesture (Android WebView / iOS).
-  let tempCtx: AudioContext | null = null;
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (AudioCtx) {
-      const ctx = opts?.audioCtx ?? new AudioCtx();
-      if (!opts?.audioCtx) tempCtx = ctx;
-      if (ctx.state === "suspended") {
-        await ctx.resume().catch(() => undefined);
-      }
-    }
-  } catch {
-    // Continue with HTMLAudioElement.
+  // Pre-warmed shared AudioContext (resumed on first tap in the app).
+  const audioCtx = opts?.audioCtx ?? (await resumeSharedAudioContext());
+
+  // 1. Check local cache FIRST — instant zero-network playback!
+  const cached = await getCachedRoastAudio(voiceName, clean);
+  if (abortController.signal.aborted) {
+    return "failed";
   }
-
-  const closeTempCtx = () => {
-    if (tempCtx) {
-      void tempCtx.close().catch(() => undefined);
-      tempCtx = null;
-    }
-  };
-
-  let ttsError = "TTS endpoint unreachable";
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), opts?.timeoutMs ?? 12000);
-
-  try {
-    const res = await fetch("/api/ai/voice-preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ voice: voiceName, text: clean }),
-      signal: controller.signal,
+  if (cached) {
+    const ok = await playCachedAudioEntry(cached, {
+      audioCtx,
+      audioRef: opts?.audioRef,
+      onStart: opts?.onStart,
+      onEnd: () => {
+        clearExclusiveRoastAbort(abortController);
+        opts?.onEnd?.();
+      },
+      onError: (err) => {
+        clearExclusiveRoastAbort(abortController);
+        opts?.onError?.(err);
+      },
     });
-    window.clearTimeout(timer);
+    if (ok) return "cache";
+  }
 
-    if (!res.ok) {
-      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-      ttsError = errJson.error || `HTTP ${res.status}`;
-      throw new Error(ttsError);
-    }
+  // 2. Cache miss — fetch TTS in background (not aborted by fast fallback timeout!)
+  //    and race against a short 1200ms timer for instant on-device feedback.
+  const fastTimeoutMs = opts?.timeoutMs ?? 1200;
+  const preset = AURA_VOICE_PRESETS.find((v) => v.id === voiceName) ?? AURA_VOICE_PRESETS[0]!;
+  let localLang = "en-IN";
+  try {
+    const savedLang = window.localStorage.getItem("aura-chat-lang");
+    if (savedLang === "hi") localLang = "hi-IN";
+  } catch {
+    // Default en-IN.
+  }
 
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    audio.setAttribute("playsinline", "true");
-    audio.setAttribute("webkit-playsinline", "true");
-    audio.preload = "auto";
-    if (opts?.audioRef) opts.audioRef.current = audio;
+  const fetchPromise = prefetchRoastAudio(voiceName, clean);
+  let fallbackFired = false;
 
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      URL.revokeObjectURL(url);
-      closeTempCtx();
-    };
+  const outcome = await new Promise<"fetched" | "timeout">((resolve) => {
+    const timer = window.setTimeout(() => {
+      fallbackFired = true;
+      resolve("timeout");
+    }, fastTimeoutMs);
 
-    audio.onended = () => {
-      cleanup();
-      opts?.onEnd?.();
-    };
-    audio.onerror = () => {
-      cleanup();
-      opts?.onError?.("Could not play audio clip.");
-    };
+    void fetchPromise
+      .then((buf) => {
+        window.clearTimeout(timer);
+        if (!fallbackFired) {
+          resolve(buf ? "fetched" : "timeout");
+        }
+      })
+      .catch(() => {
+        window.clearTimeout(timer);
+        if (!fallbackFired) {
+          resolve("timeout");
+        }
+      });
+  });
 
-    opts?.onStart?.();
-    await audio.play();
-    return "tts";
-  } catch (err) {
-    window.clearTimeout(timer);
-    if (err instanceof Error && err.message) {
-      ttsError = err.message;
+  if (abortController.signal.aborted) {
+    return "failed";
+  }
+
+  if (outcome === "fetched") {
+    const freshEntry = await getCachedRoastAudio(voiceName, clean);
+    if (freshEntry && !abortController.signal.aborted) {
+      const ok = await playCachedAudioEntry(freshEntry, {
+        audioCtx,
+        audioRef: opts?.audioRef,
+        onStart: opts?.onStart,
+        onEnd: () => {
+          clearExclusiveRoastAbort(abortController);
+          opts?.onEnd?.();
+        },
+        onError: (err) => {
+          clearExclusiveRoastAbort(abortController);
+          opts?.onError?.(err);
+        },
+      });
+      if (ok) return "tts";
     }
   }
 
-  // Fallback to browser speechSynthesis only when the TTS API is unreachable/failed.
-  const ok = speakWithSelectedVoice(clean, voiceName, {
+  // Fast on-device fallback while background fetch finishes caching for next play.
+  opts?.onStart?.();
+  const nativeOk = await speakOnDeviceFast(clean, {
+    lang: localLang,
+    rate: preset.rate,
+    pitch: preset.pitch,
     onEnd: () => {
-      closeTempCtx();
+      clearExclusiveRoastAbort(abortController);
       opts?.onEnd?.();
     },
     onError: () => {
-      closeTempCtx();
-      opts?.onError?.(ttsError);
+      clearExclusiveRoastAbort(abortController);
+      opts?.onError?.("Could not speak phrase.");
     },
   });
+  if (nativeOk) return "native-tts";
 
-  if (ok) {
-    opts?.onStart?.();
-    return "speech-synthesis";
-  }
+  const webOk = speakWithSelectedVoice(clean, voiceName, {
+    onEnd: () => {
+      clearExclusiveRoastAbort(abortController);
+      opts?.onEnd?.();
+    },
+    onError: () => {
+      clearExclusiveRoastAbort(abortController);
+      opts?.onError?.("Could not speak phrase.");
+    },
+  });
+  if (webOk) return "speech-synthesis";
 
-  closeTempCtx();
-  opts?.onError?.(ttsError);
+  clearExclusiveRoastAbort(abortController);
+  opts?.onError?.("Audio playback unavailable.");
   return "failed";
 }
 

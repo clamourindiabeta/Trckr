@@ -37,12 +37,24 @@ describe("voice settings & speaker verification", () => {
     expect(s.sensitivity).toBe("balanced");
   });
 
-  it("matches default and custom wake phrases with minor speech-to-text fuzziness", () => {
+  it("matches default, phonetic aliases, and custom fuzzy wake phrases", () => {
     expect(matchConfiguredWakePhrase("Hey Aura open tasks", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
+    expect(matchConfiguredWakePhrase("hey order", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
+    expect(matchConfiguredWakePhrase("hey aurora", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
+    expect(matchConfiguredWakePhrase("hey are a", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
+    expect(matchConfiguredWakePhrase("hey error", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
+    expect(matchConfiguredWakePhrase("ok aura", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
     expect(matchConfiguredWakePhrase("i feel the aura", DEFAULT_WAKE_PHRASES)).toBe("i feel the aura");
+    expect(matchConfiguredWakePhrase("i feel the order", DEFAULT_WAKE_PHRASES)).toBe("i feel the aura");
+    expect(matchConfiguredWakePhrase("feel the aura", DEFAULT_WAKE_PHRASES)).toBe("i feel the aura");
     expect(matchConfiguredWakePhrase("hey ora what's up", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
     expect(
       matchConfiguredWakePhrase("wake up aura please", [
+        { id: "c1", phrase: "wake up aura", enabled: true },
+      ]),
+    ).toBe("wake up aura");
+    expect(
+      matchConfiguredWakePhrase("wak up aura", [
         { id: "c1", phrase: "wake up aura", enabled: true },
       ]),
     ).toBe("wake up aura");
@@ -96,6 +108,27 @@ describe("voice settings & speaker verification", () => {
     expect(VOICE_SENSITIVITY_THRESHOLDS.relaxed).toBe(0.7);
     expect(VOICE_SENSITIVITY_THRESHOLDS.balanced).toBe(0.82);
     expect(VOICE_SENSITIVITY_THRESHOLDS.strict).toBe(0.92);
+  });
+
+  it("supports multi-tone voiceprint max-cosine matching and quiet-speech tolerance", () => {
+    const normal = extractVoiceprintVector(makeSineWave(130, 16000, 1, 0.25), 16000)!;
+    const soft = extractVoiceprintVector(makeSineWave(132, 16000, 1, 0.02), 16000)!;
+    const varied = extractVoiceprintVector(makeSineWave(185, 16000, 1, 0.35), 16000)!;
+    const intruder = extractVoiceprintVector(makeSineWave(310, 16000, 1, 0.25), 16000)!;
+
+    const enrolledList = [normal, soft, varied];
+    const avg = averageVoiceprints(enrolledList);
+
+    const resVaried = verifyVoiceprint(varied, avg, "balanced", { enrolledList, inputRms: 0.2 });
+    expect(resVaried.matched).toBe(true);
+    expect(resVaried.score).toBeGreaterThanOrEqual(0.99);
+
+    const resQuiet = verifyVoiceprint(soft, avg, "strict", { enrolledList, inputRms: 0.02 });
+    expect(resQuiet.effectiveThreshold).toBeLessThan(resQuiet.threshold);
+    expect(resQuiet.matched).toBe(true);
+
+    const resIntruder = verifyVoiceprint(intruder, avg, "balanced", { enrolledList, inputRms: 0.2 });
+    expect(resIntruder.matched).toBe(false);
   });
 
   it("returns null on silence so empty audio never bypasses voice lock", () => {

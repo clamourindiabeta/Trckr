@@ -5,7 +5,11 @@ import {
   buildLiveSystemInstruction,
 } from "@/lib/ai/live-tools";
 import { createClient } from "@/lib/data/supabase/server";
-import { isValidGeminiLiveVoice, normalizeVoiceSettings } from "@/lib/voice-settings";
+import {
+  isValidGeminiLiveVoice,
+  normalizeVoiceSettings,
+  resolveGeminiLivePrebuiltVoice,
+} from "@/lib/voice-settings";
 
 export const runtime = "nodejs";
 
@@ -42,9 +46,10 @@ export async function POST(request: Request) {
       ? (profile.custom_colours as Record<string, unknown>)
       : {};
   const savedVoiceSettings = normalizeVoiceSettings(customColours.voice_settings);
-  const voiceName = isValidGeminiLiveVoice(requestedVoice)
+  const selectedVoice = isValidGeminiLiveVoice(requestedVoice)
     ? requestedVoice
     : savedVoiceSettings.voiceName;
+  const voiceName = resolveGeminiLivePrebuiltVoice(selectedVoice);
 
   const apiKey = getGeminiApiKey();
   if (!apiKey) {

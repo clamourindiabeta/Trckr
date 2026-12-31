@@ -34,6 +34,7 @@ import {
   writeVoiceSettingsLocal,
   type AuraVoiceSettings,
 } from "@/lib/voice-settings";
+import { installSharedAudioUnlock, prefetchAllRoastPhrases } from "@/lib/voice-audio-cache";
 import { cn } from "@/lib/utils/cn";
 
 export interface AuraLiveContextValue {
@@ -159,7 +160,14 @@ export function AuraLiveProvider({
 
   // Hydrate full voice & wake-word settings from localStorage & sync across Settings / tabs.
   useEffect(() => {
-    const sync = () => setVoiceSettings(readVoiceSettingsLocal());
+    installSharedAudioUnlock();
+    const sync = () => {
+      const loaded = readVoiceSettingsLocal();
+      setVoiceSettings(loaded);
+      if (loaded.roastModeEnabled && loaded.voiceLockEnabled) {
+        void prefetchAllRoastPhrases(loaded.voiceName, loaded.rejectionPhrases, ownerName);
+      }
+    };
     const initTimer = window.setTimeout(sync, 0);
     const onVoiceSettings = (e: Event) => {
       const detail = (e as CustomEvent<AuraVoiceSettings>).detail;
@@ -189,7 +197,7 @@ export function AuraLiveProvider({
       window.removeEventListener(AURA_WAKE_PHRASE_EVENT, onLegacyWake);
       window.removeEventListener("storage", onStorage);
     };
-  }, []);
+  }, [ownerName]);
 
   // Auto-pause wake-word listener while a live call is open; resume cleanly once the call ends.
   const isCallActive = liveVoice.open || liveVoice.state !== "idle";
