@@ -1,11 +1,71 @@
-/* Aura Web Push Service Worker — Multi-browser (Chrome, Edge, Firefox, Safari/iOS PWA) */
+/* Aura Web Push + Static Asset Cache Service Worker */
+
+const STATIC_CACHE_NAME = "aura-static-v1";
+const PRESERVED_CACHES = new Set([STATIC_CACHE_NAME, "aura-tts-audio-v2"]);
+const STATIC_EXT_RE = /\.(?:js|mjs|css|png|jpg|jpeg|webp|avif|svg|ico|woff2?|glb|json)$/i;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => !PRESERVED_CACHES.has(k))
+            .map((k) => caches.delete(k)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  );
+});
+
+function isCacheableStaticRequest(url) {
+  if (url.origin !== self.location.origin) return false;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return false;
+  return (
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/icons/") ||
+    url.pathname.startsWith("/images/") ||
+    url.pathname.startsWith("/fonts/") ||
+    url.pathname.startsWith("/models/") ||
+    STATIC_EXT_RE.test(url.pathname)
+  );
+}
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  // API & auth routes: strictly network-first (never serve stale cross-user data).
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) {
+    return;
+  }
+
+  // Static JS/CSS/images/fonts/models: stale-while-revalidate for instant tab switches.
+  if (isCacheableStaticRequest(url)) {
+    event.respondWith(
+      caches.open(STATIC_CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          const networkPromise = fetch(req)
+            .then((res) => {
+              if (res && res.ok && res.type === "basic") {
+                void cache.put(req, res.clone());
+              }
+              return res;
+            })
+            .catch(() => cached || Response.error());
+          return cached || networkPromise;
+        }),
+      ),
+    );
+  }
 });
 
 function sanitizeUrl(candidate) {

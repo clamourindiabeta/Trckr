@@ -54,6 +54,7 @@ interface SpeechRecognitionLike {
   interimResults: boolean;
   maxAlternatives: number;
   lang: string;
+  onstart: (() => void) | null;
   onresult: ((e: SpeechRecognitionEventLike) => void) | null;
   onerror: ((e: { error?: string }) => void) | null;
   onend: (() => void) | null;
@@ -73,8 +74,18 @@ export interface UseAuraWakeWordOptions {
 
 const ROLLING_WINDOW_SECONDS = 2.4;
 const TRIGGER_COOLDOWN_MS = 1500;
-const RESTART_DELAY_MS = 120;
+const RESTART_DELAY_MS = 180;
 const NATIVE_RESTART_DELAY_MS = 200;
+const NETWORK_BACKOFF_MS: ReadonlyArray<number> = [500, 1500, 3000, 5000];
+
+// Global singleton guard so React Strict Mode, fast navigation, or double mounts
+// never leave two SpeechRecognition instances fighting over the microphone.
+let activeGlobalCleanup: (() => void) | null = null;
+
+function getNetworkBackoffDelay(retryIndex: number): number {
+  const idx = Math.max(0, Math.min(NETWORK_BACKOFF_MS.length - 1, retryIndex));
+  return NETWORK_BACKOFF_MS[idx] ?? 5000;
+}
 
 function emitWakeStatus(detail: WakeWordStatusEvent): void {
   if (typeof window === "undefined") return;
@@ -159,10 +170,22 @@ export function useAuraWakeWord({
       return;
     }
 
+    if (activeGlobalCleanup) {
+      try {
+        activeGlobalCleanup();
+      } catch {
+        // Ignore stale cleanup error.
+      }
+      activeGlobalCleanup = null;
+    }
+
     let cancelled = false;
     let rec: SpeechRecognitionLike | null = null;
     let restartTimer: number | null = null;
     let lastTriggerMs = 0;
+    let networkRetryCount = 0;
+    let waitingForOnline = false;
+    let waitingForGesture = false;
 
     // Rolling PCM ring buffer populated only when Owner Voice Lock is enabled.
     let audioCtx: AudioContext | null = null;
@@ -378,6 +401,8 @@ export function useAuraWakeWord({
       let stateHandle: { remove: () => Promise<void> } | null = null;
       let nativeActive = false;
       let matchedAndPaused = false;
+      let onOnlineNative: (() => void) | null = null;
+      let onOfflineNative: (() => void) | null = null;
 
       const stopNative = () => {
         nativeActive = false;
@@ -394,8 +419,34 @@ export function useAuraWakeWord({
         void nativePlugin?.stop().catch(() => undefined);
       };
 
+      const scheduleNativeRestart = (isNetworkIssue: boolean) => {
+        if (cancelled || matchedAndPaused || restartTimer !== null) return;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          waitingForOnline = true;
+          emitWakeStatus({ status: "restarting", reason: "Offline — waiting to reconnect" });
+          return;
+        }
+        let delay = NATIVE_RESTART_DELAY_MS;
+        if (isNetworkIssue) {
+          networkRetryCount += 1;
+          delay = getNetworkBackoffDelay(networkRetryCount - 1);
+          if (networkRetryCount >= 2) {
+            emitWakeStatus({ status: "restarting", reason: "Network hiccup — restarting…" });
+          }
+        }
+        restartTimer = window.setTimeout(() => {
+          restartTimer = null;
+          void startNativeListen();
+        }, delay);
+      };
+
       const startNativeListen = async () => {
         if (cancelled || matchedAndPaused || !nativePlugin || nativeActive) return;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          waitingForOnline = true;
+          emitWakeStatus({ status: "restarting", reason: "Offline — waiting to reconnect" });
+          return;
+        }
         nativeActive = true;
         try {
           await nativePlugin.start({
@@ -405,6 +456,8 @@ export function useAuraWakeWord({
             popup: false,
           });
           if (!cancelled && !matchedAndPaused) {
+            networkRetryCount = 0;
+            waitingForOnline = false;
             emitWakeStatus({
               status: "listening",
               reason: "Listening (native Android)...",
@@ -414,18 +467,40 @@ export function useAuraWakeWord({
           nativeActive = false;
           if (cancelled || matchedAndPaused) return;
           const msg = err instanceof Error ? err.message : String(err);
-          emitWakeStatus({
-            status: "restarting",
-            reason: msg ? `Retrying native listener (${msg.slice(0, 60)})` : "Restarting…",
-          });
-          if (restartTimer === null) {
-            restartTimer = window.setTimeout(() => {
-              restartTimer = null;
-              void startNativeListen();
-            }, NATIVE_RESTART_DELAY_MS);
-          }
+          const isNetErr = /network|offline|timeout|connection/i.test(msg);
+          scheduleNativeRestart(isNetErr);
         }
       };
+
+      const cleanupAllNative = () => {
+        cancelled = true;
+        if (onOnlineNative) window.removeEventListener("online", onOnlineNative);
+        if (onOfflineNative) window.removeEventListener("offline", onOfflineNative);
+        stopNative();
+        stopRollingAudio();
+        if (activeGlobalCleanup === cleanupAllNative) {
+          activeGlobalCleanup = null;
+        }
+      };
+      activeGlobalCleanup = cleanupAllNative;
+
+      onOnlineNative = () => {
+        if (cancelled || matchedAndPaused) return;
+        waitingForOnline = false;
+        networkRetryCount = 0;
+        void startNativeListen();
+      };
+      onOfflineNative = () => {
+        if (cancelled || matchedAndPaused) return;
+        waitingForOnline = true;
+        if (restartTimer !== null) {
+          window.clearTimeout(restartTimer);
+          restartTimer = null;
+        }
+        emitWakeStatus({ status: "restarting", reason: "Offline — waiting to reconnect" });
+      };
+      window.addEventListener("online", onOnlineNative);
+      window.addEventListener("offline", onOfflineNative);
 
       const initNative = async () => {
         try {
@@ -460,6 +535,7 @@ export function useAuraWakeWord({
 
           partialHandle = await nativePlugin.addListener("partialResults", (data) => {
             if (cancelled || matchedAndPaused) return;
+            networkRetryCount = 0;
             const matches = Array.isArray(data?.matches) ? data.matches.slice(0, 5) : [];
             if (matches.length === 0) return;
             handleWakeCandidates(matches, "Listening (native Android)...", () => {
@@ -472,17 +548,16 @@ export function useAuraWakeWord({
             if (cancelled || matchedAndPaused) return;
             if (data.status === "started") {
               nativeActive = true;
+              networkRetryCount = 0;
+              waitingForOnline = false;
               emitWakeStatus({
                 status: "listening",
                 reason: "Listening (native Android)...",
               });
             } else if (data.status === "stopped") {
               nativeActive = false;
-              if (restartTimer === null) {
-                restartTimer = window.setTimeout(() => {
-                  restartTimer = null;
-                  void startNativeListen();
-                }, NATIVE_RESTART_DELAY_MS);
+              if (!waitingForOnline) {
+                scheduleNativeRestart(false);
               }
             }
           });
@@ -500,40 +575,116 @@ export function useAuraWakeWord({
 
       void initNative();
 
-      return () => {
-        cancelled = true;
-        stopNative();
-        stopRollingAudio();
-      };
+      return cleanupAllNative;
     }
 
     // ── Web / Chrome SpeechRecognition branch ────────────────────────────────
+    let pendingNetworkRestart = false;
+
     const stopRec = () => {
       if (restartTimer !== null) {
         window.clearTimeout(restartTimer);
         restartTimer = null;
       }
       if (!rec) return;
+      const old = rec;
+      rec = null;
       try {
-        rec.onend = null;
-        rec.abort();
+        old.onstart = null;
+        old.onresult = null;
+        old.onerror = null;
+        old.onend = null;
+        old.abort();
       } catch {
         // Ignore.
       }
-      rec = null;
     };
 
-    const scheduleRestart = (reason = "Restarting…") => {
+    const scheduleRestart = (opts?: { isNetworkError?: boolean; reason?: string }) => {
       if (cancelled || restartTimer !== null) return;
-      emitWakeStatus({ status: "restarting", reason });
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        waitingForOnline = true;
+        emitWakeStatus({ status: "restarting", reason: "Offline — waiting to reconnect" });
+        return;
+      }
+
+      let delay = RESTART_DELAY_MS;
+      if (opts?.isNetworkError) {
+        networkRetryCount += 1;
+        delay = getNetworkBackoffDelay(networkRetryCount - 1);
+        // Calm badge: only surface network hiccup after 2 consecutive failures.
+        if (networkRetryCount >= 2) {
+          emitWakeStatus({
+            status: "restarting",
+            reason: opts.reason ?? "Network hiccup — restarting…",
+          });
+        }
+      } else if (opts?.reason) {
+        emitWakeStatus({ status: "restarting", reason: opts.reason });
+      }
+
       restartTimer = window.setTimeout(() => {
         restartTimer = null;
         startRec();
-      }, RESTART_DELAY_MS);
+      }, delay);
     };
+
+    const onGestureRetry = () => {
+      if (!waitingForGesture || cancelled) return;
+      waitingForGesture = false;
+      networkRetryCount = 0;
+      void startRollingAudio();
+      startRec();
+    };
+
+    const onOnlineWeb = () => {
+      if (cancelled) return;
+      waitingForOnline = false;
+      pendingNetworkRestart = false;
+      networkRetryCount = 0;
+      if (restartTimer !== null) {
+        window.clearTimeout(restartTimer);
+        restartTimer = null;
+      }
+      startRec();
+    };
+
+    const onOfflineWeb = () => {
+      if (cancelled) return;
+      waitingForOnline = true;
+      stopRec();
+      emitWakeStatus({ status: "restarting", reason: "Offline — waiting to reconnect" });
+    };
+
+    const cleanupAllWeb = () => {
+      cancelled = true;
+      window.removeEventListener("online", onOnlineWeb);
+      window.removeEventListener("offline", onOfflineWeb);
+      window.removeEventListener("pointerdown", onGestureRetry);
+      window.removeEventListener("touchstart", onGestureRetry);
+      window.removeEventListener("keydown", onGestureRetry);
+      stopRec();
+      stopRollingAudio();
+      if (activeGlobalCleanup === cleanupAllWeb) {
+        activeGlobalCleanup = null;
+      }
+    };
+    activeGlobalCleanup = cleanupAllWeb;
+
+    window.addEventListener("online", onOnlineWeb);
+    window.addEventListener("offline", onOfflineWeb);
+    window.addEventListener("pointerdown", onGestureRetry, { passive: true });
+    window.addEventListener("touchstart", onGestureRetry, { passive: true });
+    window.addEventListener("keydown", onGestureRetry, { passive: true });
 
     const startRec = () => {
       if (cancelled || rec || !SpeechRecCtor) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        waitingForOnline = true;
+        emitWakeStatus({ status: "restarting", reason: "Offline — waiting to reconnect" });
+        return;
+      }
+      pendingNetworkRestart = false;
       try {
         const nextRec = new SpeechRecCtor();
         nextRec.continuous = true;
@@ -541,8 +692,17 @@ export function useAuraWakeWord({
         nextRec.maxAlternatives = 5;
         nextRec.lang = getRecognizerLang();
 
+        nextRec.onstart = () => {
+          if (cancelled || rec !== nextRec) return;
+          networkRetryCount = 0;
+          waitingForOnline = false;
+          waitingForGesture = false;
+          emitWakeStatus({ status: "listening" });
+        };
+
         nextRec.onresult = (event) => {
-          if (cancelled) return;
+          if (cancelled || rec !== nextRec) return;
+          networkRetryCount = 0;
           for (let i = event.resultIndex; i < event.results.length; i += 1) {
             const result = event.results[i];
             if (!result) continue;
@@ -559,9 +719,13 @@ export function useAuraWakeWord({
         };
 
         nextRec.onerror = (ev) => {
+          if (cancelled || rec !== nextRec) return;
           const code = ev.error || "";
+          if (code === "no-speech" || code === "aborted") {
+            return;
+          }
           if (code === "not-allowed" || code === "service-not-allowed") {
-            cancelled = true;
+            waitingForGesture = true;
             stopRec();
             stopRollingAudio();
             emitWakeStatus({ status: "mic-denied", reason: "Microphone denied" });
@@ -572,33 +736,39 @@ export function useAuraWakeWord({
             return;
           }
           if (code === "network") {
-            scheduleRestart("Network hiccup — restarting…");
+            pendingNetworkRestart = true;
+            scheduleRestart({ isNetworkError: true });
           }
         };
 
         nextRec.onend = () => {
+          if (rec !== nextRec) return;
           rec = null;
-          if (!cancelled) {
-            scheduleRestart("Restarting…");
+          if (!cancelled && !waitingForOnline && !waitingForGesture) {
+            if (pendingNetworkRestart) {
+              pendingNetworkRestart = false;
+              scheduleRestart({ isNetworkError: false });
+            } else {
+              scheduleRestart();
+            }
           }
         };
 
         rec = nextRec;
         nextRec.start();
-        emitWakeStatus({ status: "listening" });
+        if (networkRetryCount === 0) {
+          emitWakeStatus({ status: "listening" });
+        }
       } catch {
         rec = null;
-        scheduleRestart("Restarting…");
+        waitingForGesture = true;
+        scheduleRestart({ isNetworkError: false });
       }
     };
 
     void startRollingAudio();
     startRec();
 
-    return () => {
-      cancelled = true;
-      stopRec();
-      stopRollingAudio();
-    };
+    return cleanupAllWeb;
   }, [settings.wakeEnabled, paused, shouldRun, needsAudioBuffer]);
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -345,8 +346,7 @@ class AuraCompanionErrorBoundary extends Component<
             aria-label="Open Aura AI"
             className="pointer-events-auto fixed bottom-[calc(76px+env(safe-area-inset-bottom))] right-3 flex h-11 w-11 items-center justify-center rounded-full border border-white/80 bg-white/95 shadow-md backdrop-blur-md tablet:bottom-4"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icon.png" alt="Aura" width={24} height={24} className="h-6 w-6 object-contain" />
+            <Image src="/icon.png" alt="Aura" width={24} height={24} className="h-6 w-6 object-contain" />
           </Link>
         </div>
       );
@@ -2678,8 +2678,7 @@ function AuraCompanionInner({ displayName }: AuraCompanionProps) {
           style={{ bottom: `${Math.max(floorBottomPx + 10, isAiRoute ? 104 : 16)}px` }}
           className="pointer-events-auto fixed right-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--divider)] bg-white/92 px-3 py-1.5 text-[11px] font-semibold text-ink shadow-md backdrop-blur-md transition hover:border-[var(--accent-primary)] hover:bg-white cursor-pointer"
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/icon.png" alt="" width={16} height={16} className="h-4 w-4 object-contain" />
+          <Image src="/icon.png" alt="" width={16} height={16} className="h-4 w-4 object-contain" />
           <span>{buddyName}</span>
         </button>
       </div>

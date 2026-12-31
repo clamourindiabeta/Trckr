@@ -1,12 +1,37 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { TimezonePicker } from "@/components/onboarding/timezone-picker";
 import { AvatarUploader } from "@/components/settings/avatar-uploader";
-import { NotificationPreferencesPanel } from "@/components/settings/notification-preferences-panel";
-import { VoiceWakeWordCard } from "@/components/settings/voice-wake-word-card";
 import { Input } from "@/components/ui/input";
+
+const NotificationPreferencesPanel = dynamic(
+  () =>
+    import("@/components/settings/notification-preferences-panel").then(
+      (m) => m.NotificationPreferencesPanel,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-44 animate-pulse rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg)]" />
+    ),
+  },
+);
+
+const VoiceWakeWordCard = dynamic(
+  () =>
+    import("@/components/settings/voice-wake-word-card").then(
+      (m) => m.VoiceWakeWordCard,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-56 animate-pulse rounded-[24px] border border-[var(--glass-border)] bg-[var(--glass-bg)]" />
+    ),
+  },
+);
 import { Select } from "@/components/ui/select";
 import { TiltCard3D } from "@/components/ui/tilt-card-3d";
 import { ToastViewport } from "@/components/ui/toast";

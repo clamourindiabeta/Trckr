@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import {
   createContext,
@@ -10,8 +11,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AuraLiveCallOverlay } from "@/components/ai/aura-live-call-overlay";
 import { ToastViewport } from "@/components/ui/toast";
+
+const AuraLiveCallOverlay = dynamic(
+  () =>
+    import("@/components/ai/aura-live-call-overlay").then(
+      (m) => m.AuraLiveCallOverlay,
+    ),
+  { ssr: false },
+);
 import { useAuraWakeWord } from "@/hooks/use-aura-wake-word";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -26,15 +34,25 @@ import {
   setWakePhraseEnabled as persistWakePhraseEnabled,
 } from "@/lib/microphone";
 import {
+  executeDeviceAction,
+  isNativeAndroidDeviceControlAvailable,
+  matchDeviceControlCommand,
+} from "@/lib/native-device-control";
+import {
   DEFAULT_VOICE_SETTINGS,
   normalizeVoiceSettings,
+  playVoiceTextWithFallback,
   readVoiceSettingsLocal,
   VOICE_SETTINGS_EVENT,
   VOICE_SETTINGS_STORAGE_KEY,
   writeVoiceSettingsLocal,
   type AuraVoiceSettings,
 } from "@/lib/voice-settings";
-import { installSharedAudioUnlock, prefetchAllRoastPhrases } from "@/lib/voice-audio-cache";
+import {
+  getSharedAudioContext,
+  installSharedAudioUnlock,
+  prefetchAllRoastPhrases,
+} from "@/lib/voice-audio-cache";
 import { cn } from "@/lib/utils/cn";
 
 export interface AuraLiveContextValue {
@@ -65,11 +83,11 @@ const AuraLiveContext = createContext<AuraLiveContextValue | null>(null);
 function playWakeChime(): void {
   if (typeof window === "undefined") return;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getSharedAudioContext();
+    if (!ctx || ctx.state === "closed") return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
@@ -81,9 +99,6 @@ function playWakeChime(): void {
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.3);
-    window.setTimeout(() => {
-      void ctx.close().catch(() => undefined);
-    }, 400);
   } catch {
     // Ignore autoplay restrictions on subtle wake chime.
   }
@@ -201,6 +216,35 @@ export function AuraLiveProvider({
 
   // Auto-pause wake-word listener while a live call is open; resume cleanly once the call ends.
   const isCallActive = liveVoice.open || liveVoice.state !== "idle";
+
+  // Listen for background foreground-service wake triggers dispatched from Android MainActivity.
+  useEffect(() => {
+    const onNativeWake = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ phrase?: string; command?: string }>).detail;
+      const trailingCommand = (detail?.command ?? "").trim();
+      if (trailingCommand && isNativeAndroidDeviceControlAvailable()) {
+        const deviceHit = matchDeviceControlCommand(trailingCommand);
+        if (deviceHit) {
+          void executeDeviceAction(deviceHit.action).then((res) => {
+            const spoken = res.ok ? deviceHit.reply : res.error || "Could not run device action.";
+            show({ message: spoken, tone: res.ok ? "success" : "error" });
+            void playVoiceTextWithFallback(spoken, readVoiceSettingsLocal().voiceName, {
+              audioCtx: getSharedAudioContext(),
+              timeoutMs: 1200,
+            });
+          });
+          return;
+        }
+      }
+      playWakeChime();
+      show({ message: "Aura Live listening…", tone: "neutral" });
+      void startCallWithOverlay(undefined, undefined, {
+        greetingText: "Hey, I'm listening!",
+      });
+    };
+    window.addEventListener("aura:native-wake", onNativeWake);
+    return () => window.removeEventListener("aura:native-wake", onNativeWake);
+  }, [show, startCallWithOverlay]);
 
   useAuraWakeWord({
     settings: voiceSettings,

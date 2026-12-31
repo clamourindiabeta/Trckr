@@ -1,6 +1,8 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
+import dynamic from "next/dynamic";
+import NextImage from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -17,18 +19,35 @@ import {
   type ReactNode,
 } from "react";
 import { ArtifactCard } from "@/components/ai/artifact-card";
-import { ArtifactPreviewPanel } from "@/components/ai/artifact-preview-panel";
 import { useAuraLive } from "@/components/ai/aura-live-provider";
 import { CodeBlock } from "@/components/ai/code-block";
-import {
-  formatConversationTranscript,
-  ShareChatModal,
-} from "@/components/ai/share-chat-modal";
+import { formatConversationTranscript } from "@/components/ai/share-chat-modal";
+
+const ArtifactPreviewPanel = dynamic(
+  () =>
+    import("@/components/ai/artifact-preview-panel").then(
+      (m) => m.ArtifactPreviewPanel,
+    ),
+  { ssr: false },
+);
+
+const ShareChatModal = dynamic(
+  () =>
+    import("@/components/ai/share-chat-modal").then(
+      (m) => m.ShareChatModal,
+    ),
+  { ssr: false },
+);
 import { ToastViewport } from "@/components/ui/toast";
 import { useBuddyName } from "@/hooks/use-buddy-name";
 import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
 import { useToast } from "@/hooks/use-toast";
 import { resolveApiUrl } from "@/lib/api-url";
+import {
+  executeDeviceAction,
+  isNativeAndroidDeviceControlAvailable,
+  matchDeviceControlCommand,
+} from "@/lib/native-device-control";
 import { getSharedAudioContext } from "@/lib/voice-audio-cache";
 import { playVoiceTextWithFallback, readVoiceSettingsLocal } from "@/lib/voice-settings";
 import type { ExecutedActionChip } from "@/lib/ai/agent-tools";
@@ -2829,6 +2848,35 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
 
     stopSpeech();
     speech.stop();
+
+    // Direct Android native device-control interceptor (flashlight, volume, apps, alarms, settings).
+    if (trimmed && attachmentsToSend.length === 0 && isNativeAndroidDeviceControlAvailable()) {
+      const deviceHit = matchDeviceControlCommand(trimmed);
+      if (deviceHit) {
+        setInput("");
+        if (textareaRef.current) textareaRef.current.style.height = "auto";
+        const userId = nextMsgId("u");
+        const assistantId = nextMsgId("a");
+        const result = await executeDeviceAction(deviceHit.action);
+        const reply = result.ok
+          ? deviceHit.reply
+          : result.error || "Could not run that device command.";
+        setMessages((prev) => [
+          ...prev,
+          { id: userId, role: "user", content: trimmed },
+          { id: assistantId, role: "assistant", content: reply },
+        ]);
+        if (lastInputFromVoiceRef.current) {
+          lastInputFromVoiceRef.current = false;
+          void playVoiceTextWithFallback(reply, readVoiceSettingsLocal().voiceName, {
+            audioCtx: getSharedAudioContext(),
+            audioRef: ttsAudioRef,
+            timeoutMs: 1200,
+          });
+        }
+        return;
+      }
+    }
     setAttachMenuOpen(false);
 
     // Dedicated PDF Generation Protocol flow: calls /api/ai/pdf-export for validated JSON,
@@ -3721,8 +3769,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
 
                 {showWaitingPill ? (
                   <div className="flex items-center gap-2.5 text-xs text-neutral-400">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src="/icon.png" alt="" width={26} height={26} className="h-[26px] w-[26px] opacity-80" />
+                    <NextImage src="/icon.png" alt="" width={26} height={26} className="h-[26px] w-[26px] opacity-80" />
                     {statusLabel === "Searching the web..." ? (
                       <svg
                         aria-hidden="true"

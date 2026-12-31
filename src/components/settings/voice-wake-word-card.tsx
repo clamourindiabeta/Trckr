@@ -6,6 +6,11 @@ import type { WakeWordStatusEvent, WakeWordStatusKind } from "@/hooks/use-aura-w
 import { resolveApiUrl } from "@/lib/api-url";
 import { saveVoiceSettingsAction } from "@/lib/data/profile-actions";
 import {
+  AuraDeviceControl,
+  isNativeAndroidDeviceControlAvailable,
+  type BackgroundWakeStatus,
+} from "@/lib/native-device-control";
+import {
   getCachedRoastAudio,
   installSharedAudioUnlock,
   prefetchAllRoastPhrases,
@@ -80,7 +85,39 @@ export function VoiceWakeWordCard({
   const cancelEnrollRef = useRef(false);
   const enrollCleanupRef = useRef<(() => void) | null>(null);
 
+  // Android native background wake-word & device-control state
+  const [isNativeAndroid] = useState(() => isNativeAndroidDeviceControlAvailable());
+  const [bgStatus, setBgStatus] = useState<BackgroundWakeStatus>({
+    batteryUnrestricted: false,
+    overlayGranted: false,
+    micGranted: false,
+    serviceRunning: false,
+  });
+  const [bgBusy, setBgBusy] = useState(false);
+
   const ownerLabel = displayName.trim() || "boss";
+
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const status = await AuraDeviceControl.getBackgroundStatus();
+        if (active) setBgStatus(status);
+      } catch {
+        // Ignore on older APK builds before plugin rebuild.
+      }
+    };
+    void refresh();
+    const onVis = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [isNativeAndroid]);
 
   // Keep localStorage mirror synced on mount & pre-warm roast audio cache in background.
   useEffect(() => {
@@ -1282,6 +1319,131 @@ export function VoiceWakeWordCard({
           </button>
         </div>
       </div>
+
+      {/* 5. Android APK Only: Always-On Background Listening & Device Control */}
+      {isNativeAndroid ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-divider/60 bg-paper/55 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-ink">
+                Run in Background &amp; Device Control
+              </p>
+              <p className="mt-0.5 text-[11px] text-muted">
+                Keep Aura listening when minimized or locked, and enable flashlight, volume, alarm, and app-launch controls.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              disabled={bgBusy}
+              aria-checked={bgStatus.serviceRunning}
+              aria-label="Always-On Background Listening"
+              onClick={async () => {
+                setBgBusy(true);
+                try {
+                  if (bgStatus.serviceRunning) {
+                    await AuraDeviceControl.stopBackgroundWakeWord();
+                    setBgStatus((prev) => ({ ...prev, serviceRunning: false }));
+                    onNotify("Background wake-word service stopped.", "neutral");
+                  } else {
+                    const phrases = settings.wakePhrases
+                      .filter((p) => p.enabled)
+                      .map((p) => p.phrase);
+                    await AuraDeviceControl.startBackgroundWakeWord({ phrases });
+                    const updated = await AuraDeviceControl.getBackgroundStatus().catch(() => ({
+                      ...bgStatus,
+                      serviceRunning: true,
+                    }));
+                    setBgStatus(updated);
+                    onNotify("Always-on background listening started.", "success");
+                  }
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : "Could not toggle background service.";
+                  onNotify(msg, "error");
+                } finally {
+                  setBgBusy(false);
+                }
+              }}
+              className={cn(
+                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 cursor-pointer",
+                bgStatus.serviceRunning ? "bg-[var(--accent-primary)]" : "bg-divider",
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-4.5 w-4.5 rounded-full bg-white shadow-xs transition-transform",
+                  bgStatus.serviceRunning ? "translate-x-5.5" : "translate-x-1",
+                )}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {(
+              [
+                {
+                  key: "battery" as const,
+                  label: "Battery Optimization (Unrestricted)",
+                  ok: bgStatus.batteryUnrestricted,
+                  okText: "Unrestricted",
+                  cta: "Allow",
+                },
+                {
+                  key: "overlay" as const,
+                  label: "Display Over Other Apps",
+                  ok: bgStatus.overlayGranted,
+                  okText: "Allowed",
+                  cta: "Open Settings",
+                },
+                {
+                  key: "mic" as const,
+                  label: "Microphone",
+                  ok: bgStatus.micGranted,
+                  okText: "Granted",
+                  cta: "Allow",
+                },
+              ] as const
+            ).map((row) => (
+              <div
+                key={row.key}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-divider/60 bg-surface px-3 py-2"
+              >
+                <span className="text-xs font-medium text-ink">{row.label}</span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                      row.ok
+                        ? "bg-emerald-500/15 text-emerald-700"
+                        : "bg-amber-500/15 text-amber-800",
+                    )}
+                  >
+                    {row.ok ? row.okText : "Required"}
+                  </span>
+                  {!row.ok ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void AuraDeviceControl.requestOverlayAndBatteryExemption({
+                          target: row.key,
+                        }).catch((err: unknown) => {
+                          onNotify(
+                            err instanceof Error ? err.message : "Could not open Android settings.",
+                            "error",
+                          );
+                        })
+                      }
+                      className="rounded-full border border-divider bg-paper px-2.5 py-0.5 text-[10.5px] font-semibold text-ink hover:bg-divider/40 cursor-pointer"
+                    >
+                      {row.cta}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

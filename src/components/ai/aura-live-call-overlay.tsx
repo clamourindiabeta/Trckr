@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import type { LiveCaption, LiveVoiceState } from "@/lib/gemini-live-client";
@@ -115,8 +116,7 @@ export function AuraLiveCallOverlay({
         {/* Header */}
         <div className="pointer-events-auto relative z-20 flex w-full items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icon.png" alt="Aura" width={22} height={22} className="h-[22px] w-[22px] shrink-0 object-contain" />
+            <Image src="/icon.png" alt="Aura" width={22} height={22} className="h-[22px] w-[22px] shrink-0 object-contain" />
             <span className="truncate font-heading text-base font-semibold text-ink">Aura Live</span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">

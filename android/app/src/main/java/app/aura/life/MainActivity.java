@@ -30,6 +30,7 @@ public class MainActivity extends BridgeActivity {
     @SuppressLint("JavascriptInterface")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(AuraDeviceControlPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
 
@@ -49,6 +50,29 @@ public class MainActivity extends BridgeActivity {
         }
 
         installAuraWebChromeAndBridge();
+        dispatchWakeIntentIfPresent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        dispatchWakeIntentIfPresent(intent);
+    }
+
+    private void dispatchWakeIntentIfPresent(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(AuraWakeWordService.EXTRA_WAKE_TRIGGERED, false)) {
+            return;
+        }
+        intent.removeExtra(AuraWakeWordService.EXTRA_WAKE_TRIGGERED);
+        final String phrase = intent.getStringExtra(AuraWakeWordService.EXTRA_WAKE_PHRASE);
+        final String command = intent.getStringExtra(AuraWakeWordService.EXTRA_WAKE_COMMAND);
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        final String safePhrase = phrase != null ? phrase.replace("\"", "\\\"").replace("'", "\\'") : "";
+        final String safeCommand = command != null ? command.replace("\"", "\\\"").replace("'", "\\'") : "";
+        final String js = "window.dispatchEvent(new CustomEvent('aura:native-wake',{detail:{phrase:'"
+            + safePhrase + "',command:'" + safeCommand + "'}}));";
+        getBridge().getWebView().post(() -> getBridge().getWebView().evaluateJavascript(js, null));
     }
 
     @Override

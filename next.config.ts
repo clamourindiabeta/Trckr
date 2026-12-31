@@ -13,12 +13,17 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
+  reactStrictMode: true,
   poweredByHeader: false,
   devIndicators: false,
+  images: {
+    formats: ["image/avif", "image/webp"],
+  },
   experimental: {
     serverActions: {
       bodySizeLimit: "6mb",
     },
+    optimizePackageImports: ["framer-motion"],
   },
   async headers() {
     return [
