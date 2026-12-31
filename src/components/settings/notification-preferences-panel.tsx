@@ -303,23 +303,23 @@ export function NotificationPreferencesPanel({
         return;
       }
 
-      const res = await fetch("/api/push/send", {
+      const res = await fetch("/api/notifications/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: "Aura test reminder",
           body: "Your background reminders are active across all connected browsers.",
           url: "/dashboard",
-          tag: "trckr-test",
+          tag: "aura-test",
         }),
       });
-      const json = (await res.json()) as {
+      const json = (await res.json().catch(() => ({}))) as {
         error?: string;
         sent?: number;
         expired?: number;
       };
       if (!res.ok) {
-        setSubNotice(json.error ?? "Could not send test notification yet.");
+        setSubNotice(`HTTP ${res.status}: ${json.error || "Could not send test push."}`);
       } else {
         const expiredNote =
           json.expired && json.expired > 0

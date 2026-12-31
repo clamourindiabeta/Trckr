@@ -8,6 +8,7 @@ import {
   matchConfiguredWakePhrase,
   normalizeVoiceSettings,
   verifyVoiceprint,
+  VOICE_SENSITIVITY_THRESHOLDS,
   VOICEPRINT_VECTOR_LENGTH,
 } from "@/lib/voice-settings";
 
@@ -89,6 +90,12 @@ describe("voice settings & speaker verification", () => {
     expect(sameScore).toBeGreaterThan(diffScore);
     expect(verifyVoiceprint(owner1!, enrolled, "balanced").matched).toBe(true);
     expect(verifyVoiceprint(intruder!, enrolled, "balanced").matched).toBe(false);
+  });
+
+  it("maps sensitivity presets to the expected cosine similarity thresholds", () => {
+    expect(VOICE_SENSITIVITY_THRESHOLDS.relaxed).toBe(0.7);
+    expect(VOICE_SENSITIVITY_THRESHOLDS.balanced).toBe(0.82);
+    expect(VOICE_SENSITIVITY_THRESHOLDS.strict).toBe(0.92);
   });
 
   it("returns null on silence so empty audio never bypasses voice lock", () => {

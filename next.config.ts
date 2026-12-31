@@ -14,6 +14,7 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  devIndicators: false,
   experimental: {
     serverActions: {
       bodySizeLimit: "6mb",

@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
@@ -1113,6 +1114,14 @@ function RevealedGeneratedImage({
   );
 }
 
+const subscribeMobileMq = (cb: () => void) => {
+  const mq = window.matchMedia("(max-width: 767px)");
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
+const getMobileMqSnapshot = () => window.matchMedia("(max-width: 767px)").matches;
+const getMobileMqServerSnapshot = () => false;
+
 export function TrckrAiChat(props: TrckrAiChatProps) {
   void props.displayName;
   const router = useRouter();
@@ -1153,6 +1162,8 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
     return Math.min(maxW, Math.max(minW, Math.round(window.innerWidth * 0.44)));
   });
   const [shareOpen, setShareOpen] = useState(false);
+  const [isTopBarExpanded, setIsTopBarExpanded] = useState(false);
+  const topBarRef = useRef<HTMLElement>(null);
   const [titleMenuOpen, setTitleMenuOpen] = useState(false);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
@@ -1193,6 +1204,11 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
   const speechBaseTextRef = useRef("");
   const liveVoice = useAuraLive();
   const isDark = chatTheme === "dark";
+  const isMobileViewport = useSyncExternalStore(
+    subscribeMobileMq,
+    getMobileMqSnapshot,
+    getMobileMqServerSnapshot,
+  );
   const ui = getChatUiStrings(chatLang);
   const activeLangOption =
     CHAT_LANGUAGE_OPTIONS.find((opt) => opt.id === chatLang) ?? CHAT_LANGUAGE_OPTIONS[0]!;
@@ -1404,8 +1420,16 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
 
   // Close attachment menu, model selector, language menu, title menu, history drawer, or preview lightbox on Escape / outside click.
   useEffect(() => {
-    if (!attachMenuOpen && !modelMenuOpen && !langMenuOpen && !titleMenuOpen && !previewImage && !historyOpen) return;
+    if (!attachMenuOpen && !modelMenuOpen && !langMenuOpen && !titleMenuOpen && !previewImage && !historyOpen && !isTopBarExpanded) return;
     const onDocDown = (e: PointerEvent) => {
+      if (
+        isTopBarExpanded &&
+        topBarRef.current &&
+        !topBarRef.current.contains(e.target as Node)
+      ) {
+        setIsTopBarExpanded(false);
+        setLangMenuOpen(false);
+      }
       if (
         attachMenuOpen &&
         attachMenuRef.current &&
@@ -1442,6 +1466,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
         setLangMenuOpen(false);
         setTitleMenuOpen(false);
         setHistoryOpen(false);
+        setIsTopBarExpanded(false);
         setPreviewImage(null);
       }
     };
@@ -1451,7 +1476,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
       document.removeEventListener("pointerdown", onDocDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [attachMenuOpen, modelMenuOpen, langMenuOpen, titleMenuOpen, previewImage, historyOpen]);
+  }, [attachMenuOpen, modelMenuOpen, langMenuOpen, titleMenuOpen, previewImage, historyOpen, isTopBarExpanded]);
 
   const ingestFiles = async (fileList: File[]) => {
     if (fileList.length === 0) return;
@@ -2336,6 +2361,22 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
         } else if (evt.type === "done") {
           const finalSources = Array.isArray(evt.sources) ? evt.sources : [];
           const finalText = stripInlineSourceTags(chunks.join("")).trim();
+          // Notify user via Web Push if they switched tabs, minimized Chrome, or locked their phone.
+          if (
+            !isIncognitoRef.current &&
+            finalText &&
+            typeof document !== "undefined" &&
+            (document.visibilityState === "hidden" || !document.hasFocus())
+          ) {
+            void fetch("/api/notifications/ai-complete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                preview: finalText.slice(0, 160),
+                threadId: activeConversationId ?? "",
+              }),
+            }).catch(() => undefined);
+          }
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantId
@@ -3281,14 +3322,14 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
               void sendMessage(input);
             }
           }}
-          placeholder="How can I help you today?"
+          placeholder={isMobileViewport ? "Ask Aura..." : "How can I help you today?"}
           aria-label="Message Aura privately"
           maxLength={4000}
-          className="max-h-[112px] min-h-[40px] flex-1 resize-none overflow-y-hidden bg-transparent py-2 text-[15px] leading-6 text-neutral-100 placeholder:text-neutral-400 outline-none disabled:opacity-60"
+          className="max-h-[112px] min-h-[36px] min-w-0 flex-1 resize-none overflow-y-hidden bg-transparent px-1 py-1.5 text-base leading-6 text-neutral-100 placeholder:truncate placeholder:text-neutral-400 outline-none disabled:opacity-60 md:min-h-[40px] md:px-0 md:py-2 md:text-[15px]"
         />
 
         {/* Dark minimalist model selector (Aurora 1 / Ash Flash) */}
-        <div ref={modelMenuRef} className="relative mb-0.5 shrink-0 self-end">
+        <div ref={modelMenuRef} className="relative mb-0.5 hidden shrink-0 self-end md:block">
           <button
             type="button"
             onClick={() => setModelMenuOpen((o) => !o)}
@@ -3711,10 +3752,12 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
         isDark ? "bg-[#0F1115] text-zinc-100" : "",
       )}
     >
-      {/* Compact hugging pill on mobile (Auto + History + Theme + Incognito); floating rounded bar on desktop */}
+      {/* Collapsible compact pill on mobile (three-dots toggle); floating rounded bar on desktop */}
       <header
+        ref={topBarRef}
         className={cn(
-          "relative z-20 ml-auto mr-3 mt-[max(0.75rem,env(safe-area-inset-top))] flex w-fit shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 md:mx-4 md:mt-4 md:h-12 md:w-auto md:justify-between md:gap-2 md:rounded-2xl md:px-4 md:py-0 md:backdrop-blur-md",
+          "relative z-30 ml-auto mr-3 mt-[max(0.75rem,env(safe-area-inset-top))] flex w-fit max-w-[calc(100vw-24px)] shrink-0 items-center rounded-full border p-1 transition-all duration-200 ease-out md:mx-4 md:mt-4 md:h-12 md:w-auto md:max-w-none md:justify-between md:gap-2 md:rounded-2xl md:px-4 md:py-0 md:backdrop-blur-md",
+          isTopBarExpanded ? "gap-1 px-1.5" : "gap-0",
           isDark
             ? "border-white/10 bg-[#1B1F27]/95 text-zinc-100 shadow-[0_4px_20px_rgba(0,0,0,0.35)] md:bg-[#1B1F27]/85"
             : "border-black/[0.06] bg-white/95 text-ink shadow-[0_2px_12px_rgba(0,0,0,0.06)] md:bg-white/80 md:shadow-[0_2px_12px_rgba(0,0,0,0.04)]",
@@ -3847,8 +3890,24 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
           ) : null}
         </div>
 
-        {/* Right: Minimalist evenly-spaced icon buttons on one crisp h-8 centerline */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        {/* Right: Collapsible controls on mobile (revealed by ⋮ button); always visible on desktop */}
+        <div
+          className={cn(
+            "flex min-w-0 shrink-0 items-center md:gap-1",
+            isTopBarExpanded ? "gap-1" : "gap-0",
+          )}
+        >
+          <div
+            className={cn(
+              "flex items-center gap-1 transition-all duration-200 ease-out md:w-auto md:max-w-none md:scale-100 md:overflow-visible md:opacity-100",
+              isTopBarExpanded
+                ? cn(
+                    "w-auto max-w-[calc(100vw-72px)] scale-100 opacity-100",
+                    langMenuOpen ? "overflow-visible" : "overflow-x-auto no-scrollbar",
+                  )
+                : "pointer-events-none max-md:w-0 max-w-0 scale-95 overflow-hidden opacity-0 md:pointer-events-auto",
+            )}
+          >
           {/* Language selector pill */}
           <div ref={langMenuRef} className="relative">
             <button
@@ -4041,6 +4100,37 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
               </svg>
             </button>
           ) : null}
+          </div>
+
+          {/* Mobile-only three-dots toggle button collapsing/expanding the top pill bar */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsTopBarExpanded((open) => {
+                if (open) setLangMenuOpen(false);
+                return !open;
+              });
+            }}
+            aria-expanded={isTopBarExpanded}
+            aria-label={isTopBarExpanded ? "Collapse chat controls" : "Expand chat controls"}
+            title={isTopBarExpanded ? "Close controls" : "More controls"}
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition md:hidden cursor-pointer",
+              isTopBarExpanded
+                ? isDark
+                  ? "bg-white/12 text-white"
+                  : "bg-black/[0.07] text-ink"
+                : isDark
+                  ? "text-zinc-200 hover:bg-white/[0.08]"
+                  : "text-neutral-700 hover:bg-black/[0.05]",
+            )}
+          >
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className="h-[17px] w-[17px]">
+              <circle cx="10" cy="4.5" r="1.5" />
+              <circle cx="10" cy="10" r="1.5" />
+              <circle cx="10" cy="15.5" r="1.5" />
+            </svg>
+          </button>
         </div>
       </header>
 
@@ -4852,9 +4942,11 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                 : isDark
                   ? "border-white/10"
                   : "border-black/[0.08]",
-              pendingAttachments.length > 0 || messages.length === 0
+              pendingAttachments.length > 0
                 ? "flex-col items-stretch rounded-2xl p-0"
-                : "flex-row items-end gap-1 rounded-full px-2.5 py-1.5 sm:gap-1.5 sm:px-3.5 sm:py-2",
+                : messages.length === 0
+                  ? "max-md:flex-row max-md:items-center max-md:gap-1 max-md:rounded-full max-md:px-2 max-md:py-1.5 md:flex-col md:items-stretch md:rounded-2xl md:p-0"
+                  : "flex-row items-center gap-1 rounded-full px-2 py-1.5 md:items-end md:gap-1.5 md:px-3.5 md:py-2",
             )}
           >
             {isDraggingFiles ? (
@@ -4945,7 +5037,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
             {/* Single-row default layout OR Row 2+3 expanded layout using shared controls */}
             {(() => {
               const attachTrigger = (
-                <div ref={attachMenuRef} className="relative shrink-0 self-end">
+                <div ref={attachMenuRef} className="relative shrink-0 self-center md:self-end">
                   <button
                     type="button"
                     disabled={loading}
@@ -4956,7 +5048,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                       setAttachMenuOpen((o) => !o);
                     }}
                     className={cn(
-                      "flex h-10 w-10 items-center justify-center rounded-full p-2 transition cursor-pointer disabled:opacity-40",
+                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition cursor-pointer disabled:opacity-40 md:h-10 md:w-10",
                       attachMenuOpen || imageMode || webSearchEnabled
                         ? isDark
                           ? "bg-sky-400/15 text-sky-400"
@@ -5114,28 +5206,42 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                               ? "Describe the image you want to generate..."
                               : writeMode
                                 ? "Paste text to edit or tell me what to write..."
-                                : messages.length === 0
-                                  ? ui.emptyPlaceholder
-                                  : ui.activePlaceholder
+                                : isMobileViewport
+                                  ? "Ask Aura..."
+                                  : messages.length === 0
+                                    ? ui.emptyPlaceholder
+                                    : ui.activePlaceholder
                   }
                   aria-label="Message Aura"
                   maxLength={4000}
                   className={cn(
-                    "max-h-[160px] min-h-[40px] min-w-0 resize-none overflow-y-hidden bg-transparent text-[15px] leading-relaxed placeholder:truncate placeholder:whitespace-nowrap outline-none disabled:opacity-60",
+                    "max-h-[160px] min-w-0 resize-none overflow-y-hidden bg-transparent text-base leading-relaxed placeholder:truncate placeholder:whitespace-nowrap outline-none disabled:opacity-60 md:text-[15px]",
                     isDark
                       ? "text-zinc-100 placeholder:text-zinc-400"
                       : "text-neutral-900 placeholder:text-neutral-400",
-                    pendingAttachments.length > 0 || messages.length === 0
-                      ? "w-full px-4 pt-3.5 pb-1.5"
-                      : "flex-1 px-1 py-2",
+                    pendingAttachments.length > 0
+                      ? "min-h-[40px] w-full px-4 pt-3.5 pb-1.5"
+                      : messages.length === 0
+                        ? "max-md:order-2 max-md:min-h-[36px] max-md:flex-1 max-md:px-2 max-md:py-1.5 md:min-h-[40px] md:w-full md:flex-none md:px-4 md:pt-3.5 md:pb-1.5"
+                        : "min-h-[36px] flex-1 px-2 py-1.5 md:min-h-[40px] md:px-1 md:py-2",
                   )}
                 />
               );
 
+              const hasText = input.trim().length > 0;
+              const hideComposerExtras = hasText && !speech.listening;
+
               const rightControls = (
-                <div className="flex shrink-0 items-center gap-0.5 self-end sm:gap-1">
-                  <>
-                      <div ref={modelMenuRef} className="relative">
+                <div className="flex shrink-0 items-center gap-1 self-center md:self-end">
+                  <div
+                    className={cn(
+                      "flex items-center transition-all duration-150",
+                      hideComposerExtras
+                        ? "pointer-events-none max-w-0 scale-95 gap-0 overflow-hidden opacity-0"
+                        : "max-w-[300px] scale-100 gap-1 opacity-100",
+                    )}
+                  >
+                      <div ref={modelMenuRef} className="relative hidden md:block">
                         <button
                           type="button"
                           onClick={() => {
@@ -5260,7 +5366,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                       <span
                         aria-hidden="true"
                         className={cn(
-                          "mx-0.5 h-4 w-px shrink-0 sm:mx-1",
+                          "mx-0.5 hidden h-4 w-px shrink-0 md:mx-1 md:block",
                           isDark ? "bg-white/10" : "bg-neutral-200",
                         )}
                       />
@@ -5272,7 +5378,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                         aria-label="Start Live Voice call"
                         title="Live Voice call"
                         className={cn(
-                          "flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40 cursor-pointer",
+                          "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40 cursor-pointer max-md:order-2 md:order-none md:h-10 md:w-10",
                           isDark
                             ? "text-slate-400 hover:bg-[#2B2B2B] hover:text-white"
                             : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900",
@@ -5284,7 +5390,6 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                           <rect x="17.5" y="13" width="3.5" height="6" rx="1.5" />
                         </svg>
                       </button>
-                    </>
 
                   <button
                     type="button"
@@ -5293,7 +5398,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                     aria-label={speech.listening ? "Stop voice typing" : "Voice typing"}
                     title={speech.listening ? "Listening… tap to stop" : "Voice typing"}
                     className={cn(
-                      "flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40 cursor-pointer",
+                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40 cursor-pointer max-md:order-1 md:order-none md:h-10 md:w-10",
                       speech.listening
                         ? "animate-pulse bg-[var(--accent-primary)] text-white ring-4 ring-[var(--accent-primary)]/25"
                         : isDark
@@ -5311,6 +5416,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                       </svg>
                     )}
                   </button>
+                  </div>
 
                   {loading && !speech.listening ? (
                     <button
@@ -5337,12 +5443,12 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                       aria-hidden={!input.trim() && pendingAttachments.length === 0}
                       tabIndex={input.trim() || pendingAttachments.length > 0 ? 0 : -1}
                       className={cn(
-                        "flex h-10 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.22)] transition-all duration-200 ease-out cursor-pointer",
+                        "flex h-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.22)] transition-all duration-200 ease-out cursor-pointer md:h-10",
                         isDark
                           ? "bg-white text-[#191919] hover:bg-slate-200"
                           : "bg-[#241B29] text-white hover:bg-[#19121C]",
                         input.trim() || pendingAttachments.length > 0
-                          ? "ml-0.5 w-10 scale-100 opacity-100"
+                          ? "ml-0.5 w-9 scale-100 opacity-100 md:w-10"
                           : "pointer-events-none ml-0 w-0 scale-75 opacity-0",
                       )}
                     >
@@ -5355,7 +5461,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                 </div>
               );
 
-              if (pendingAttachments.length > 0 || messages.length === 0) {
+              if (pendingAttachments.length > 0) {
                 return (
                   <>
                     {/* Row 2: Full-width auto-growing textarea */}
@@ -5364,6 +5470,19 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
                     <div className="flex w-full items-center justify-between gap-2 px-3 pb-2.5 pt-1">
                       {attachTrigger}
                       {rightControls}
+                    </div>
+                  </>
+                );
+              }
+
+              if (messages.length === 0) {
+                return (
+                  <>
+                    {inputArea}
+                    {/* Mobile (< md): single-row pill; Desktop (md+): 2-row card */}
+                    <div className="contents md:flex md:w-full md:items-center md:justify-between md:gap-2 md:px-3 md:pb-2.5 md:pt-1">
+                      <div className="max-md:order-1 md:order-none">{attachTrigger}</div>
+                      <div className="max-md:order-3 md:order-none">{rightControls}</div>
                     </div>
                   </>
                 );
@@ -5507,7 +5626,7 @@ export function TrckrAiChat(props: TrckrAiChatProps) {
 
           <p
             className={cn(
-              "pointer-events-auto order-3 w-full px-2 text-center text-[11px] font-medium",
+              "pointer-events-auto order-3 hidden w-full px-2 text-center text-[11px] font-medium md:block",
               isDark ? "text-zinc-500" : "text-neutral-400",
             )}
           >

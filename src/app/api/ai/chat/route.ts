@@ -48,6 +48,7 @@ import {
   hasTavilyKey,
   searchWithTavily,
 } from "@/lib/tavily-search";
+import { sendWebPushToUser } from "@/lib/notifications/server-push";
 import { createClient } from "@/lib/data/supabase/server";
 
 export const runtime = "nodejs";
@@ -967,6 +968,25 @@ export async function POST(request: Request) {
             firstTokenMs,
             totalMs,
           });
+        }
+
+        // Safe server-side push fallback if the mobile browser paused/dropped the stream
+        // before completion while generation finished (never fires for incognito chats).
+        if (!incognito && !request.signal.aborted && fullText.trim() && controller.desiredSize === null) {
+          const cleanPreview = fullText
+            .replace(/```[\s\S]*?```/g, "[code]")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 140);
+          void sendWebPushToUser({
+            supabase,
+            userId: user.id,
+            title: "Aura",
+            body: cleanPreview || "Your response is ready.",
+            url: "/ai",
+            tag: "aura-reply-bg",
+            requireMasterPush: true,
+          }).catch(() => undefined);
         }
 
         controller.enqueue(

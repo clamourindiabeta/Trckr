@@ -97,6 +97,9 @@ public class MainActivity extends BridgeActivity {
         if (webView == null) return;
         webChromeInstalled = true;
 
+        webView.getSettings().setJavaScriptEnabled(true);
+        webView.getSettings().setDomStorageEnabled(true);
+        webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         webView.addJavascriptInterface(new AuraNativeBridge(), "AuraNative");
         webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
             @Override

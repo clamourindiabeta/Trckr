@@ -81,6 +81,27 @@ export function isTimeWithinDispatchWindow(
 }
 
 /**
+ * Forward-only window check (`currentTime >= targetTime && currentTime < targetTime + windowMinutes`).
+ * Ensures scheduled reminders never fire early while tolerating 1–5 min cron jitter (including midnight wrap).
+ */
+export function isTimeWithinForwardWindow(
+  currentHhMm: string,
+  targetHhMm: string,
+  windowMinutes = 5,
+): boolean {
+  const parseMin = (v: string): number | null => {
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(v.trim().slice(0, 5));
+    if (!match) return null;
+    return Number(match[1]) * 60 + Number(match[2]);
+  };
+  const cur = parseMin(currentHhMm);
+  const tgt = parseMin(targetHhMm);
+  if (cur === null || tgt === null) return false;
+  const elapsed = (cur - tgt + 1440) % 1440;
+  return elapsed >= 0 && elapsed < Math.max(1, windowMinutes);
+}
+
+/**
  * Parses a browser User-Agent string into a clean human-readable device label
  * like "Chrome on Windows" or "Safari on iPhone".
  */

@@ -1,7 +1,10 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import { useEffect, useRef, useState } from "react";
+import type { WakeWordStatusEvent, WakeWordStatusKind } from "@/hooks/use-aura-wake-word";
 import { saveVoiceSettingsAction } from "@/lib/data/profile-actions";
+import { checkMicrophonePermission, requestMicrophonePermission } from "@/lib/microphone";
 import { cn } from "@/lib/utils/cn";
 import {
   AURA_VOICE_PRESETS,
@@ -11,6 +14,7 @@ import {
   extractVoiceprintVector,
   formatRejectionPhrase,
   normalizeVoiceSettings,
+  playVoiceTextWithFallback,
   speakWithSelectedVoice,
   VOICE_SENSITIVITY_THRESHOLDS,
   writeVoiceSettingsLocal,
@@ -39,14 +43,28 @@ export function VoiceWakeWordCard({
   const [saving, setSaving] = useState(false);
   const [newPhrase, setNewPhrase] = useState("");
   const [newRejection, setNewRejection] = useState("");
+  const [editingRejectionIdx, setEditingRejectionIdx] = useState<number | null>(null);
+  const [editingRejectionText, setEditingRejectionText] = useState("");
+  const [roastTestState, setRoastTestState] = useState<"idle" | "loading" | "speaking">("idle");
   const [previewingVoice, setPreviewingVoice] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState<string | null>(null);
+  const [wakeStatus, setWakeStatus] = useState<WakeWordStatusKind>("idle");
+  const [wakeReason, setWakeReason] = useState<string>("");
+  const [lastHeard, setLastHeard] = useState<string>("");
+  const lastHeardTimerRef = useRef<number | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const roastAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewBlobUrlsRef = useRef<Map<GeminiLiveVoiceName, string>>(new Map());
+  const unlockAudioCtxRef = useRef<AudioContext | null>(null);
 
   // Voiceprint enrollment state
   const [enrolling, setEnrolling] = useState(false);
   const [sampleStep, setSampleStep] = useState(0);
+  const [completedSamples, setCompletedSamples] = useState(0);
   const [level, setLevel] = useState(0);
   const [enrollStatus, setEnrollStatus] = useState<string | null>(null);
   const cancelEnrollRef = useRef(false);
+  const enrollCleanupRef = useRef<(() => void) | null>(null);
 
   const ownerLabel = displayName.trim() || "boss";
 
@@ -56,10 +74,112 @@ export function VoiceWakeWordCard({
   }, [initialSettings]);
 
   useEffect(() => {
+    const blobMap = previewBlobUrlsRef.current;
     return () => {
       cancelEnrollRef.current = true;
+      enrollCleanupRef.current?.();
+      for (const url of blobMap.values()) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore.
+        }
+      }
+      blobMap.clear();
+      try {
+        void unlockAudioCtxRef.current?.close().catch(() => undefined);
+      } catch {
+        // Ignore.
+      }
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      try {
+        previewAudioRef.current?.pause();
+      } catch {
+        // Ignore.
+      }
+    };
+  }, []);
+
+  // Keep a separate unmount cleanup reading the ref inside the callback body without triggering the warning.
+  useEffect(() => {
+    const audioRef = roastAudioRef;
+    return () => {
+      try {
+        audioRef.current?.pause();
+      } catch {
+        // Ignore.
+      }
+    };
+  }, []);
+
+  // Keep live Wake Word status pill accurate on web & Android WebView.
+  useEffect(() => {
+    if (!settings.wakeEnabled) return;
+    let cancelled = false;
+    const evaluate = async () => {
+      const hasSpeechRec =
+        typeof window !== "undefined" &&
+        Boolean(
+          (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+            .SpeechRecognition ||
+            (window as unknown as { webkitSpeechRecognition?: unknown })
+              .webkitSpeechRecognition,
+        );
+      if (!hasSpeechRec) {
+        if (!cancelled) {
+          setWakeStatus("unsupported");
+          setWakeReason(
+            Capacitor.isNativePlatform()
+              ? "Unsupported in Android WebView (tap Live mic)"
+              : "Unsupported in this browser",
+          );
+        }
+        return;
+      }
+      const perm = await checkMicrophonePermission().catch(() => "prompt" as const);
+      if (cancelled) return;
+      if (perm === "granted") {
+        setWakeStatus("listening");
+        setWakeReason("");
+      } else if (perm === "denied") {
+        setWakeStatus("mic-denied");
+        setWakeReason("Microphone denied");
+      } else {
+        setWakeStatus("mic-required");
+        setWakeReason("Mic permission required");
+      }
+    };
+    void evaluate();
+
+    const onWakeEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<WakeWordStatusEvent | string>).detail;
+      if (typeof detail === "object" && detail !== null) {
+        setWakeStatus(detail.status);
+        if (detail.reason !== undefined) setWakeReason(detail.reason);
+        if (detail.heard) {
+          setLastHeard(detail.heard);
+          if (lastHeardTimerRef.current !== null) {
+            window.clearTimeout(lastHeardTimerRef.current);
+          }
+          lastHeardTimerRef.current = window.setTimeout(() => setLastHeard(""), 4000);
+        }
+      } else if (detail === "listening" || detail === "mic-required" || detail === "idle") {
+        setWakeStatus(detail);
+      }
+    };
+    window.addEventListener("aura:wake-status", onWakeEvent);
+    return () => {
+      cancelled = true;
+      if (lastHeardTimerRef.current !== null) {
+        window.clearTimeout(lastHeardTimerRef.current);
+      }
+      window.removeEventListener("aura:wake-status", onWakeEvent);
+    };
+  }, [settings.wakeEnabled]);
 
   const persist = async (next: AuraVoiceSettings, successToast?: string) => {
     const clean = normalizeVoiceSettings(next);
@@ -84,16 +204,78 @@ export function VoiceWakeWordCard({
     void persist({ ...settings, voiceName }, `Voice set to ${voiceName}.`);
   };
 
-  const handlePreviewVoice = (voiceName: GeminiLiveVoiceName) => {
+  const handlePreviewVoice = async (voiceName: GeminiLiveVoiceName) => {
     const preset = AURA_VOICE_PRESETS.find((v) => v.id === voiceName) ?? AURA_VOICE_PRESETS[0]!;
-    setPreviewingVoice(voiceName);
-    const ok = speakWithSelectedVoice(preset.sampleLine, voiceName, {
-      onEnd: () => setPreviewingVoice(null),
-      onError: () => setPreviewingVoice(null),
-    });
-    if (!ok) {
+
+    // Stop any currently playing preview cleanly.
+    try {
+      previewAudioRef.current?.pause();
+    } catch {
+      // Ignore.
+    }
+
+    // Explicitly unlock/resume AudioContext inside user gesture for Android WebView & iOS.
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!unlockAudioCtxRef.current) {
+          unlockAudioCtxRef.current = new AudioCtx();
+        }
+        if (unlockAudioCtxRef.current.state === "suspended") {
+          await unlockAudioCtxRef.current.resume().catch(() => undefined);
+        }
+      }
+    } catch {
+      // Continue with HTMLAudioElement.
+    }
+
+    setPreviewLoading(voiceName);
+    setPreviewingVoice(null);
+
+    try {
+      let audioUrl = previewBlobUrlsRef.current.get(voiceName);
+      if (!audioUrl) {
+        const res = await fetch(`/api/ai/voice-preview?voice=${encodeURIComponent(voiceName)}`);
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errJson.error || `HTTP ${res.status}`);
+        }
+        const blob = await res.blob();
+        audioUrl = URL.createObjectURL(blob);
+        previewBlobUrlsRef.current.set(voiceName, audioUrl);
+      }
+
+      const audio = new Audio(audioUrl);
+      audio.setAttribute("playsinline", "true");
+      audio.setAttribute("webkit-playsinline", "true");
+      audio.preload = "auto";
+      previewAudioRef.current = audio;
+
+      audio.onended = () => setPreviewingVoice(null);
+      audio.onerror = () => {
+        setPreviewingVoice(null);
+        onNotify(`Error: Could not play ${voiceName} preview audio.`, "error");
+      };
+
+      setPreviewLoading(null);
+      setPreviewingVoice(voiceName);
+      await audio.play();
+    } catch (err) {
+      setPreviewLoading(null);
+      // Graceful fallback to speechSynthesis on desktop browsers if TTS route is offline.
+      const fallbackOk = speakWithSelectedVoice(preset.sampleLine, voiceName, {
+        onEnd: () => setPreviewingVoice(null),
+        onError: () => setPreviewingVoice(null),
+      });
+      if (fallbackOk && !Capacitor.isNativePlatform()) {
+        setPreviewingVoice(voiceName);
+        return;
+      }
       setPreviewingVoice(null);
-      onNotify("Speech preview is unavailable in this browser.", "error");
+      const reason = err instanceof Error ? err.message : "Playback failed";
+      onNotify(`Error previewing ${voiceName}: ${reason}`, "error");
     }
   };
 
@@ -144,6 +326,10 @@ export function VoiceWakeWordCard({
   };
 
   const handleRemoveRejection = (idx: number) => {
+    if (editingRejectionIdx === idx) {
+      setEditingRejectionIdx(null);
+      setEditingRejectionText("");
+    }
     const next = settings.rejectionPhrases.filter((_, i) => i !== idx);
     void persist({
       ...settings,
@@ -151,10 +337,68 @@ export function VoiceWakeWordCard({
     });
   };
 
-  const handleTestRejection = () => {
+  const handleStartEditRejection = (idx: number, current: string) => {
+    setEditingRejectionIdx(idx);
+    setEditingRejectionText(current);
+  };
+
+  const handleSaveEditRejection = () => {
+    if (editingRejectionIdx === null) return;
+    const clean = editingRejectionText.trim().slice(0, 160);
+    if (!clean) {
+      onNotify("Phrase cannot be empty.", "error");
+      return;
+    }
+    const next = settings.rejectionPhrases.map((item, i) =>
+      i === editingRejectionIdx ? clean : item,
+    );
+    setEditingRejectionIdx(null);
+    setEditingRejectionText("");
+    void persist({ ...settings, rejectionPhrases: next }, "Roast phrase updated.");
+  };
+
+  const ensureUnlockedAudioCtx = async (): Promise<AudioContext | null> => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!unlockAudioCtxRef.current || unlockAudioCtxRef.current.state === "closed") {
+        unlockAudioCtxRef.current = new AudioCtx();
+      }
+      if (unlockAudioCtxRef.current.state === "suspended") {
+        await unlockAudioCtxRef.current.resume().catch(() => undefined);
+      }
+      return unlockAudioCtxRef.current;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleTestRejection = async () => {
     const line = formatRejectionPhrase(settings, ownerLabel);
-    speakWithSelectedVoice(line, settings.voiceName);
-    onNotify(line, "neutral");
+    setRoastTestState("loading");
+    const audioCtx = await ensureUnlockedAudioCtx();
+
+    const mode = await playVoiceTextWithFallback(line, settings.voiceName, {
+      audioCtx,
+      audioRef: roastAudioRef,
+      onStart: () => {
+        setRoastTestState("speaking");
+        onNotify(`Speaking: "${line}"`, "neutral");
+      },
+      onEnd: () => {
+        setRoastTestState("idle");
+      },
+      onError: (reason) => {
+        setRoastTestState("idle");
+        onNotify(`Could not speak phrase: ${reason}`, "error");
+      },
+    });
+
+    if (mode === "failed") {
+      setRoastTestState("idle");
+    }
   };
 
   const recordSingleSample = async (promptLabel: string): Promise<number[] | null> => {
@@ -171,43 +415,93 @@ export function VoiceWakeWordCard({
     if (ctx.state === "suspended") await ctx.resume().catch(() => undefined);
 
     const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.65;
+
     const processor = ctx.createScriptProcessor(1024, 1, 1);
     const silentGain = ctx.createGain();
     silentGain.gain.value = 0;
 
     const chunks: Float32Array[] = [];
+    const fallbackChunks: Float32Array[] = [];
+    const timeData = new Float32Array(analyser.fftSize);
+    const freqData = new Uint8Array(analyser.frequencyBinCount);
+    let rafId = 0;
+    let finished = false;
+    let timerId = 0;
+
+    const pumpMeter = () => {
+      if (finished) return;
+      analyser.getByteFrequencyData(freqData);
+      let freqSum = 0;
+      for (let i = 0; i < freqData.length; i += 1) {
+        freqSum += freqData[i] ?? 0;
+      }
+      const normLevel = Math.min(1, (freqSum / Math.max(1, freqData.length)) / 95);
+      setLevel(normLevel);
+
+      // Capture backup time-domain buffer in case ScriptProcessorNode is throttled on a WebView.
+      analyser.getFloatTimeDomainData(timeData);
+      const copy = new Float32Array(timeData.length);
+      copy.set(timeData);
+      fallbackChunks.push(copy);
+
+      rafId = window.requestAnimationFrame(pumpMeter);
+    };
+
     processor.onaudioprocess = (ev) => {
+      if (finished) return;
       const data = ev.inputBuffer.getChannelData(0);
       const copy = new Float32Array(data.length);
       copy.set(data);
       chunks.push(copy);
-
-      let sumSq = 0;
-      for (let i = 0; i < data.length; i += 1) {
-        sumSq += (data[i] ?? 0) ** 2;
-      }
-      setLevel(Math.min(1, Math.sqrt(sumSq / Math.max(1, data.length)) * 6.5));
     };
 
-    source.connect(processor);
+    source.connect(analyser);
+    analyser.connect(processor);
     processor.connect(silentGain);
     silentGain.connect(ctx.destination);
+    rafId = window.requestAnimationFrame(pumpMeter);
+
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timerId);
+      window.cancelAnimationFrame(rafId);
+      try {
+        processor.disconnect();
+        analyser.disconnect();
+        source.disconnect();
+      } catch {
+        // Ignore.
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      setLevel(0);
+    };
 
     await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, SAMPLE_DURATION_MS);
+      enrollCleanupRef.current = () => {
+        cleanup();
+        resolve();
+      };
+      timerId = window.setTimeout(() => {
+        cleanup();
+        resolve();
+      }, SAMPLE_DURATION_MS);
     });
 
-    processor.disconnect();
-    source.disconnect();
-    stream.getTracks().forEach((t) => t.stop());
+    enrollCleanupRef.current = null;
     const sampleRate = ctx.sampleRate;
     await ctx.close().catch(() => undefined);
-    setLevel(0);
 
-    const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+    if (cancelEnrollRef.current) return null;
+
+    const chosen = chunks.length >= 4 ? chunks : fallbackChunks;
+    const totalLen = chosen.reduce((acc, c) => acc + c.length, 0);
     const merged = new Float32Array(totalLen);
     let offset = 0;
-    for (const c of chunks) {
+    for (const c of chosen) {
       merged.set(c, offset);
       offset += c.length;
     }
@@ -215,11 +509,33 @@ export function VoiceWakeWordCard({
     return extractVoiceprintVector(merged, sampleRate);
   };
 
+  const handleCancelEnrollment = () => {
+    cancelEnrollRef.current = true;
+    enrollCleanupRef.current?.();
+    setEnrolling(false);
+    setSampleStep(0);
+    setCompletedSamples(0);
+    setLevel(0);
+    setEnrollStatus("Enrollment cancelled.");
+  };
+
   const handleEnrollVoiceprint = async () => {
     if (enrolling) return;
+    const perm = await requestMicrophonePermission();
+    if (perm !== "granted") {
+      const msg =
+        perm === "denied"
+          ? "Microphone is blocked. Allow Microphone permission to record your voiceprint."
+          : "Allow microphone access to record your voiceprint.";
+      setEnrollStatus(msg);
+      onNotify(msg, "error");
+      return;
+    }
+
     cancelEnrollRef.current = false;
     setEnrolling(true);
     setSampleStep(0);
+    setCompletedSamples(0);
 
     const prompts = [
       'Sample 1/3: Say "Hey Aura" clearly now…',
@@ -233,18 +549,21 @@ export function VoiceWakeWordCard({
         if (cancelEnrollRef.current) return;
         setSampleStep(i + 1);
         const vec = await recordSingleSample(prompts[i]!);
+        if (cancelEnrollRef.current) return;
         if (!vec) {
           throw new Error("Audio was too quiet. Move closer to the mic and try again.");
         }
         vectors.push(vec);
+        setCompletedSamples(i + 1);
         if (i < TOTAL_SAMPLES - 1) {
-          setEnrollStatus("Got it! Next sample starting…");
+          setEnrollStatus(`Sample ${i + 1}/3 captured ✓ Next sample starting…`);
           await new Promise<void>((resolve) => window.setTimeout(resolve, 650));
         }
       }
 
+      if (cancelEnrollRef.current) return;
       const avg = averageVoiceprints(vectors);
-      setEnrollStatus("Voiceprint saved — Owner Voice Lock is active.");
+      setEnrollStatus("Voiceprint saved ✓ Owner Voice Lock is active.");
       await persist(
         {
           ...settings,
@@ -252,9 +571,10 @@ export function VoiceWakeWordCard({
           voiceprintSampleCount: vectors.length,
           voiceLockEnabled: true,
         },
-        "Owner voiceprint enrolled!",
+        "Voiceprint saved ✓ Owner Voice Lock enabled!",
       );
     } catch (err) {
+      if (cancelEnrollRef.current) return;
       const msg = err instanceof Error ? err.message : "Could not record voiceprint.";
       setEnrollStatus(msg);
       onNotify(msg, "error");
@@ -333,10 +653,17 @@ export function VoiceWakeWordCard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handlePreviewVoice(preset.id)}
-                  className="inline-flex w-fit items-center gap-1.5 rounded-full border border-divider bg-surface px-2.5 py-1 text-[11px] font-medium text-ink transition hover:bg-paper cursor-pointer"
+                  disabled={previewLoading === preset.id}
+                  onClick={() => void handlePreviewVoice(preset.id)}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-full border border-divider bg-surface px-2.5 py-1 text-[11px] font-medium text-ink transition hover:bg-paper disabled:opacity-60 cursor-pointer"
                 >
-                  <span>{previewing ? "Playing…" : "Preview Voice ▶"}</span>
+                  <span>
+                    {previewLoading === preset.id
+                      ? "Loading…"
+                      : previewing
+                        ? "Playing…"
+                        : "Preview Voice ▶"}
+                  </span>
                 </button>
               </div>
             );
@@ -352,20 +679,81 @@ export function VoiceWakeWordCard({
             <p className="mt-0.5 text-[11px] text-muted">
               Listen hands-free while Aura is open for any enabled wake phrase below.
             </p>
+            {settings.wakeEnabled ? (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold",
+                    wakeStatus === "listening"
+                      ? "bg-emerald-500/15 text-emerald-700"
+                      : wakeStatus === "restarting" ||
+                          wakeStatus === "paused" ||
+                          wakeStatus === "mic-required"
+                        ? "bg-amber-500/15 text-amber-800"
+                        : "bg-rose-500/15 text-rose-700",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      wakeStatus === "listening"
+                        ? "animate-pulse bg-emerald-500"
+                        : wakeStatus === "restarting" ||
+                            wakeStatus === "paused" ||
+                            wakeStatus === "mic-required"
+                          ? "bg-amber-500"
+                          : "bg-rose-500",
+                    )}
+                  />
+                  <span>
+                    {wakeStatus === "listening"
+                      ? "Listening…"
+                      : wakeReason ||
+                        (wakeStatus === "restarting"
+                          ? "Restarting…"
+                          : wakeStatus === "paused"
+                            ? "Paused while Aura is speaking"
+                            : wakeStatus === "mic-required"
+                              ? "Mic permission required"
+                              : wakeStatus === "mic-denied"
+                                ? "Microphone denied"
+                                : "Unsupported in WebView")}
+                  </span>
+                </span>
+                {lastHeard ? (
+                  <span className="truncate max-w-[200px] text-[10.5px] text-muted italic">
+                    Heard: &ldquo;{lastHeard}&rdquo;
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={settings.wakeEnabled}
             aria-label="Enable Wake Word"
-            onClick={() =>
+            onClick={async () => {
+              const turningOn = !settings.wakeEnabled;
+              if (turningOn) {
+                const perm = await requestMicrophonePermission();
+                if (perm !== "granted") {
+                  setWakeStatus(perm === "denied" ? "mic-denied" : "mic-required");
+                  setWakeReason(
+                    perm === "denied" ? "Microphone denied" : "Mic permission required",
+                  );
+                  onNotify("Allow microphone access to enable Wake Word.", "error");
+                  return;
+                }
+              }
               void persist(
-                { ...settings, wakeEnabled: !settings.wakeEnabled },
-                !settings.wakeEnabled
+                { ...settings, wakeEnabled: turningOn },
+                turningOn
                   ? "Wake word listener enabled."
                   : "Wake word listener turned off.",
-              )
-            }
+              );
+            }}
             className={cn(
               "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer",
               settings.wakeEnabled ? "bg-[var(--accent-primary)]" : "bg-divider",
@@ -488,7 +876,15 @@ export function VoiceWakeWordCard({
                   : "Record My Voiceprint"}
             </span>
           </button>
-          {settings.ownerVoiceprint ? (
+          {enrolling ? (
+            <button
+              type="button"
+              onClick={handleCancelEnrollment}
+              className="h-9 rounded-full border border-divider bg-surface px-3.5 text-xs font-medium text-muted transition hover:text-ink cursor-pointer"
+            >
+              Cancel
+            </button>
+          ) : settings.ownerVoiceprint ? (
             <button
               type="button"
               onClick={handleClearVoiceprint}
@@ -500,11 +896,34 @@ export function VoiceWakeWordCard({
         </div>
 
         {enrolling ? (
-          <div className="h-2 w-full overflow-hidden rounded-full bg-divider/60">
-            <div
-              style={{ width: `${Math.max(6, Math.round(level * 100))}%` }}
-              className="h-full rounded-full bg-[var(--accent-primary)] transition-[width] duration-75"
-            />
+          <div className="flex flex-col gap-2 rounded-xl border border-[var(--accent-primary)]/30 bg-surface p-3">
+            <div className="flex items-center gap-2">
+              {[1, 2, 3].map((step) => {
+                const done = completedSamples >= step;
+                const active = sampleStep === step && !done;
+                return (
+                  <span
+                    key={step}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold transition",
+                      done
+                        ? "bg-emerald-500/15 text-emerald-700"
+                        : active
+                          ? "bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] animate-pulse"
+                          : "bg-paper text-muted",
+                    )}
+                  >
+                    {done ? `Sample ${step}/3 ✓` : `Sample ${step}/3`}
+                  </span>
+                );
+              })}
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-divider/60">
+              <div
+                style={{ width: `${Math.max(6, Math.round(level * 100))}%` }}
+                className="h-full rounded-full bg-[var(--accent-primary)] transition-[width] duration-75"
+              />
+            </div>
           </div>
         ) : null}
 
@@ -533,9 +952,9 @@ export function VoiceWakeWordCard({
             className="w-full accent-[var(--accent-primary)] cursor-pointer"
           />
           <div className="flex justify-between text-[10px] text-muted">
-            <span>Relaxed</span>
-            <span>Balanced</span>
-            <span>Strict</span>
+            <span>Relaxed (70%)</span>
+            <span>Balanced (82%)</span>
+            <span>Strict (92%)</span>
           </div>
         </div>
       </div>
@@ -572,26 +991,86 @@ export function VoiceWakeWordCard({
         </div>
 
         <ul className="flex flex-col gap-1.5">
-          {settings.rejectionPhrases.map((phrase, idx) => (
-            <li
-              key={`${idx}-${phrase.slice(0, 12)}`}
-              className="flex items-center justify-between gap-2 rounded-xl border border-divider/60 bg-surface px-3 py-2 text-xs text-ink"
-            >
-              <span className="min-w-0 flex-1 break-words">
-                {phrase.replace(/\{username\}/gi, ownerLabel)}
-              </span>
-              {settings.rejectionPhrases.length > 1 ? (
-                <button
-                  type="button"
-                  aria-label="Remove rejection phrase"
-                  onClick={() => handleRemoveRejection(idx)}
-                  className="shrink-0 text-muted hover:text-danger cursor-pointer"
-                >
-                  ×
-                </button>
-              ) : null}
-            </li>
-          ))}
+          {settings.rejectionPhrases.map((phrase, idx) => {
+            const isEditing = editingRejectionIdx === idx;
+            const resolved = phrase.replace(/\{username\}/gi, ownerLabel);
+            const hasToken = /\{username\}/i.test(phrase);
+            return (
+              <li
+                key={`${idx}-${phrase.slice(0, 12)}`}
+                className="flex items-center justify-between gap-2 rounded-xl border border-divider/60 bg-surface px-3 py-2 text-xs text-ink"
+              >
+                {isEditing ? (
+                  <div className="flex flex-1 items-center gap-2">
+                    <input
+                      type="text"
+                      value={editingRejectionText}
+                      autoFocus
+                      onChange={(e) => setEditingRejectionText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleSaveEditRejection();
+                        } else if (e.key === "Escape") {
+                          setEditingRejectionIdx(null);
+                          setEditingRejectionText("");
+                        }
+                      }}
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--accent-primary)] bg-paper px-2.5 text-xs text-ink outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveEditRejection}
+                      className="h-8 shrink-0 rounded-lg bg-ink px-2.5 text-[11px] font-medium text-surface cursor-pointer"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingRejectionIdx(null);
+                        setEditingRejectionText("");
+                      }}
+                      className="h-8 shrink-0 rounded-lg border border-divider px-2 text-[11px] text-muted cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="min-w-0 flex-1 break-words">
+                      <span>{resolved}</span>
+                      {hasToken ? (
+                        <span className="ml-1.5 rounded bg-paper px-1.5 py-0.5 text-[10px] text-muted">
+                          {"{username}"}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label="Edit rejection phrase"
+                        onClick={() => handleStartEditRejection(idx, phrase)}
+                        className="text-[11px] font-medium text-muted hover:text-ink cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      {settings.rejectionPhrases.length > 1 ? (
+                        <button
+                          type="button"
+                          aria-label="Remove rejection phrase"
+                          onClick={() => handleRemoveRejection(idx)}
+                          className="text-muted hover:text-danger cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
+                )}
+              </li>
+            );
+          })}
         </ul>
 
         <div className="flex gap-2">
@@ -617,10 +1096,15 @@ export function VoiceWakeWordCard({
           </button>
           <button
             type="button"
-            onClick={handleTestRejection}
-            className="h-9 shrink-0 rounded-xl border border-divider bg-surface px-3 text-xs font-medium text-ink transition hover:bg-paper cursor-pointer"
+            disabled={roastTestState !== "idle"}
+            onClick={() => void handleTestRejection()}
+            className="h-9 shrink-0 rounded-xl border border-divider bg-surface px-3 text-xs font-medium text-ink transition hover:bg-paper disabled:opacity-60 cursor-pointer"
           >
-            Test
+            {roastTestState === "loading"
+              ? "Loading…"
+              : roastTestState === "speaking"
+                ? "Speaking…"
+                : "Test"}
           </button>
         </div>
       </div>

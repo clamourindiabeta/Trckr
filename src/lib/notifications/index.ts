@@ -20,6 +20,7 @@ export {
   getLocalClockInTimeZone,
   getMotivationSlotForTime,
   isTimeWithinDispatchWindow,
+  isTimeWithinForwardWindow,
   pickMotivationMessage,
   type MotivationSlot,
 } from "./dispatch-helpers";

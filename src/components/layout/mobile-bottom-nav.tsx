@@ -48,7 +48,7 @@ export function MobileBottomNav() {
 
   const primaryClass = (active: boolean) =>
     cn(
-      "flex min-h-[48px] min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10.5px] font-medium",
+      "flex min-h-[48px] w-full flex-col items-center justify-center gap-0.5 py-1.5 text-[10.5px] font-medium",
       isDark
         ? active
           ? "font-semibold text-white"
@@ -69,7 +69,7 @@ export function MobileBottomNav() {
             : "border-black/[0.06] bg-[#FAF8F7]/95",
         )}
       >
-        <div className="flex items-center justify-around px-2">
+        <div className="grid grid-cols-5 items-center px-1 py-1">
           <Link
             href="/dashboard"
             prefetch={true}
@@ -81,16 +81,6 @@ export function MobileBottomNav() {
           </Link>
 
           <Link
-            href="/ai"
-            prefetch={true}
-            aria-current={isNavActive(pathname, "/ai") ? "page" : undefined}
-            className={primaryClass(isNavActive(pathname, "/ai"))}
-          >
-            <NavIcon name="ai" className="h-5 w-5" />
-            <span>Aura</span>
-          </Link>
-
-          <Link
             href="/calendar"
             prefetch={true}
             aria-current={isNavActive(pathname, "/calendar") ? "page" : undefined}
@@ -98,6 +88,30 @@ export function MobileBottomNav() {
           >
             <NavIcon name="calendar" className="h-5 w-5" />
             <span>Calendar</span>
+          </Link>
+
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              aria-label="Quick add"
+              onClick={() => openQuickAdd("task")}
+              className={cn(
+                "flex h-12 w-12 -mt-3 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white shadow-[0_6px_18px_rgba(23,32,28,0.22)] ring-4 active:scale-[0.95] cursor-pointer",
+                isDark ? "ring-[#121212]" : "ring-[#FAF8F7]",
+              )}
+            >
+              <NavIcon name="plus" className="h-5 w-5" />
+            </button>
+          </div>
+
+          <Link
+            href="/progress"
+            prefetch={true}
+            aria-current={isNavActive(pathname, "/progress") ? "page" : undefined}
+            className={primaryClass(isNavActive(pathname, "/progress"))}
+          >
+            <NavIcon name="progress" className="h-5 w-5" />
+            <span>Progress</span>
           </Link>
 
           <button
@@ -120,17 +134,6 @@ export function MobileBottomNav() {
         description="Explore all Aura areas and settings."
       >
         <div className="grid grid-cols-1 gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setMoreOpen(false);
-              openQuickAdd("task");
-            }}
-            className="mb-1 flex min-h-[44px] items-center gap-3 rounded-[var(--radius-input)] bg-[var(--accent-primary)]/10 px-3 text-sm font-semibold text-[var(--accent-primary)] cursor-pointer"
-          >
-            <NavIcon name="plus" />
-            <span>Quick add task</span>
-          </button>
           {MOBILE_MORE_ITEMS.map((item) => {
             const active = isNavActive(pathname, item.href);
             return (

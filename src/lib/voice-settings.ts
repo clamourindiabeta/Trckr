@@ -73,9 +73,9 @@ export const AURA_VOICE_PRESETS: ReadonlyArray<VoicePresetOption> = [
 export type VoiceLockSensitivity = "strict" | "balanced" | "relaxed";
 
 export const VOICE_SENSITIVITY_THRESHOLDS: Readonly<Record<VoiceLockSensitivity, number>> = {
-  strict: 0.9,
+  strict: 0.92,
   balanced: 0.82,
-  relaxed: 0.72,
+  relaxed: 0.7,
 };
 
 export interface WakePhraseItem {
@@ -540,6 +540,140 @@ export function extractVoiceprintVector(
   ];
 
   return normalizeVector(rawVector);
+}
+
+/**
+ * Speaks arbitrary text using Aura's TTS endpoint (`/api/ai/voice-preview` POST)
+ * with `<audio playsInline>` + unlocked `AudioContext` so playback works inside
+ * Android WebView, falling back to `window.speechSynthesis` only if the API fails.
+ */
+export async function playVoiceTextWithFallback(
+  text: string,
+  voiceName: GeminiLiveVoiceName,
+  opts?: {
+    audioCtx?: AudioContext | null;
+    audioRef?: { current: HTMLAudioElement | null };
+    onStart?: () => void;
+    onEnd?: () => void;
+    onError?: (reason: string) => void;
+    timeoutMs?: number;
+  },
+): Promise<"tts" | "speech-synthesis" | "failed"> {
+  if (typeof window === "undefined") {
+    opts?.onError?.("Audio playback is unavailable.");
+    return "failed";
+  }
+  const clean = text.trim().slice(0, 240);
+  if (!clean) {
+    opts?.onError?.("Phrase is empty.");
+    return "failed";
+  }
+
+  // Stop any previously playing clip cleanly.
+  try {
+    opts?.audioRef?.current?.pause();
+  } catch {
+    // Ignore.
+  }
+
+  // Unlock/resume AudioContext synchronously inside the user tap gesture (Android WebView / iOS).
+  let tempCtx: AudioContext | null = null;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      const ctx = opts?.audioCtx ?? new AudioCtx();
+      if (!opts?.audioCtx) tempCtx = ctx;
+      if (ctx.state === "suspended") {
+        await ctx.resume().catch(() => undefined);
+      }
+    }
+  } catch {
+    // Continue with HTMLAudioElement.
+  }
+
+  const closeTempCtx = () => {
+    if (tempCtx) {
+      void tempCtx.close().catch(() => undefined);
+      tempCtx = null;
+    }
+  };
+
+  let ttsError = "TTS endpoint unreachable";
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), opts?.timeoutMs ?? 12000);
+
+  try {
+    const res = await fetch("/api/ai/voice-preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voice: voiceName, text: clean }),
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+
+    if (!res.ok) {
+      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+      ttsError = errJson.error || `HTTP ${res.status}`;
+      throw new Error(ttsError);
+    }
+
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.setAttribute("playsinline", "true");
+    audio.setAttribute("webkit-playsinline", "true");
+    audio.preload = "auto";
+    if (opts?.audioRef) opts.audioRef.current = audio;
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      URL.revokeObjectURL(url);
+      closeTempCtx();
+    };
+
+    audio.onended = () => {
+      cleanup();
+      opts?.onEnd?.();
+    };
+    audio.onerror = () => {
+      cleanup();
+      opts?.onError?.("Could not play audio clip.");
+    };
+
+    opts?.onStart?.();
+    await audio.play();
+    return "tts";
+  } catch (err) {
+    window.clearTimeout(timer);
+    if (err instanceof Error && err.message) {
+      ttsError = err.message;
+    }
+  }
+
+  // Fallback to browser speechSynthesis only when the TTS API is unreachable/failed.
+  const ok = speakWithSelectedVoice(clean, voiceName, {
+    onEnd: () => {
+      closeTempCtx();
+      opts?.onEnd?.();
+    },
+    onError: () => {
+      closeTempCtx();
+      opts?.onError?.(ttsError);
+    },
+  });
+
+  if (ok) {
+    opts?.onStart?.();
+    return "speech-synthesis";
+  }
+
+  closeTempCtx();
+  opts?.onError?.(ttsError);
+  return "failed";
 }
 
 /**
