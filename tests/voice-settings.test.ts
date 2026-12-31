@@ -34,7 +34,7 @@ describe("voice settings & speaker verification", () => {
     expect(s.wakeEnabled).toBe(true);
     expect(s.wakePhrases.map((p) => p.phrase)).toEqual(["hey aura", "i feel the aura"]);
     expect(s.voiceLockEnabled).toBe(false);
-    expect(s.sensitivity).toBe("balanced");
+    expect(s.sensitivity).toBe("relaxed");
   });
 
   it("matches default, phonetic aliases, and custom fuzzy wake phrases", () => {

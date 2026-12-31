@@ -228,12 +228,24 @@ export function useAuraWakeWord({
     let audioCtx: AudioContext | null = null;
     let audioStream: MediaStream | null = null;
     let gainNode: GainNode | null = null;
+    let compressorNode: DynamicsCompressorNode | null = null;
     let processor: ScriptProcessorNode | null = null;
     let sourceNode: MediaStreamAudioSourceNode | null = null;
     let ringBuffer: Float32Array | null = null;
     let ringWrite = 0;
     let ringFilled = 0;
     let sampleRate = 16000;
+    let lastDebugEmitMs = 0;
+
+    const emitVoiceDebug = (detail: {
+      rms?: number;
+      score?: number;
+      threshold?: number;
+      matched?: boolean;
+    }) => {
+      if (typeof window === "undefined") return;
+      window.dispatchEvent(new CustomEvent("aura:voice-debug", { detail }));
+    };
 
     const getRecentSamples = (): Float32Array | null => {
       if (!ringBuffer || ringFilled === 0) return null;
@@ -279,7 +291,13 @@ export function useAuraWakeWord({
 
         sourceNode = audioCtx.createMediaStreamSource(stream);
         gainNode = audioCtx.createGain();
-        gainNode.gain.value = 1.8;
+        gainNode.gain.value = 2.0;
+        compressorNode = audioCtx.createDynamicsCompressor();
+        compressorNode.threshold.value = -12;
+        compressorNode.knee.value = 12;
+        compressorNode.ratio.value = 6;
+        compressorNode.attack.value = 0.003;
+        compressorNode.release.value = 0.12;
         processor = audioCtx.createScriptProcessor(1024, 1, 1);
         const silentGain = audioCtx.createGain();
         silentGain.gain.value = 0;
@@ -292,6 +310,13 @@ export function useAuraWakeWord({
             const targetGain = computeDynamicVoiceGain(rms);
             gainNode.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.08);
           }
+          if (rms >= 0.004) {
+            const nowMs = Date.now();
+            if (nowMs - lastDebugEmitMs >= 250) {
+              lastDebugEmitMs = nowMs;
+              emitVoiceDebug({ rms: Number(rms.toFixed(4)) });
+            }
+          }
           for (let i = 0; i < input.length; i += 1) {
             ringBuffer[ringWrite] = input[i] ?? 0;
             ringWrite = (ringWrite + 1) % ringBuffer.length;
@@ -300,7 +325,8 @@ export function useAuraWakeWord({
         };
 
         sourceNode.connect(gainNode);
-        gainNode.connect(processor);
+        gainNode.connect(compressorNode);
+        compressorNode.connect(processor);
         processor.connect(silentGain);
         silentGain.connect(audioCtx.destination);
         if (audioCtx.state === "suspended") {
@@ -316,12 +342,14 @@ export function useAuraWakeWord({
     const stopRollingAudio = () => {
       try {
         processor?.disconnect();
+        compressorNode?.disconnect();
         gainNode?.disconnect();
         sourceNode?.disconnect();
       } catch {
         // Ignore.
       }
       processor = null;
+      compressorNode = null;
       gainNode = null;
       sourceNode = null;
       try {
@@ -401,15 +429,22 @@ export function useAuraWakeWord({
           return true;
         }
 
+        const inputRms = measureSignalRms(pcm);
         const verification = verifyVoiceprint(
           probe,
           activeSettings.ownerVoiceprint ?? activeSettings.ownerVoiceprints?.[0] ?? [],
           activeSettings.sensitivity,
           {
             enrolledList: activeSettings.ownerVoiceprints,
-            inputRms: measureSignalRms(pcm),
+            inputRms,
           },
         );
+        emitVoiceDebug({
+          rms: Number(inputRms.toFixed(4)),
+          score: verification.score,
+          threshold: verification.effectiveThreshold,
+          matched: verification.matched,
+        });
         if (!verification.matched) {
           const line = formatRejectionPhrase(activeSettings, ownerNameRef.current);
           void playVoiceTextWithFallback(line, activeSettings.voiceName);

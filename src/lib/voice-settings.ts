@@ -165,7 +165,7 @@ export const DEFAULT_VOICE_SETTINGS: AuraVoiceSettings = {
   wakeEnabled: false,
   wakePhrases: DEFAULT_WAKE_PHRASES.map((p) => ({ ...p })),
   voiceLockEnabled: false,
-  sensitivity: "balanced",
+  sensitivity: "relaxed",
   ownerVoiceprint: null,
   ownerVoiceprints: null,
   voiceprintSampleCount: 0,
@@ -227,7 +227,7 @@ export function normalizeVoiceSettings(raw: unknown): AuraVoiceSettings {
     obj.sensitivity === "balanced" ||
     obj.sensitivity === "relaxed"
       ? obj.sensitivity
-      : "balanced";
+      : "relaxed";
 
   const isValidVector = (v: unknown): v is number[] =>
     Array.isArray(v) &&
@@ -597,14 +597,14 @@ export function measureSignalRms(samples: Float32Array): number {
 }
 
 /**
- * Computes a gentle dynamic gain factor (1.2x–2.0x) to boost soft/whispered voices
- * while backing off on loud speech so peaks do not clip.
+ * Computes a dynamic gain factor (1.25x–2.5x) to boost soft/whispered voices
+ * while backing off on loud speech (paired with a DynamicsCompressorNode soft limiter).
  */
 export function computeDynamicVoiceGain(rms: number): number {
-  if (rms <= 0.015) return 2.0;
-  if (rms <= 0.04) return 1.8;
-  if (rms <= 0.09) return 1.6;
-  return 1.2;
+  if (rms <= 0.015) return 2.5;
+  if (rms <= 0.04) return 2.2;
+  if (rms <= 0.09) return 1.8;
+  return 1.25;
 }
 
 export function verifyVoiceprint(
@@ -627,10 +627,10 @@ export function verifyVoiceprint(
   const isQuiet =
     typeof opts?.inputRms === "number" &&
     opts.inputRms > 0 &&
-    opts.inputRms < 0.045;
-  // Gentle quiet-speech tolerance so whispers aren't falsely rejected as an unknown speaker.
+    opts.inputRms < 0.05;
+  // Lower floor by 0.05 when input energy is low (Relaxed 0.70 → 0.65 for quiet speech).
   const effectiveThreshold = isQuiet
-    ? Math.max(0.62, Math.round((threshold - 0.05) * 100) / 100)
+    ? Math.max(0.6, Math.round((threshold - 0.05) * 100) / 100)
     : threshold;
 
   const candidates: ReadonlyArray<number>[] = [];
@@ -740,11 +740,14 @@ export function extractVoiceprintVector(
     if (rms > maxRms) maxRms = rms;
   }
 
-  if (maxRms < 0.0035) {
+  if (maxRms < 0.0025) {
     return null; // Too quiet / silence.
   }
 
-  const activeThreshold = Math.max(0.004, maxRms * 0.2);
+  // RMS-normalize incoming signal energy so soft vs loud speaking levels match consistently.
+  const globalRms = measureSignalRms(samples);
+  const scaleFactor = globalRms > 1e-5 ? Math.min(8, 0.12 / globalRms) : 1;
+  const activeThreshold = Math.max(0.0028, maxRms * 0.16);
   const bandAccum = new Array<number>(VOICE_BAND_FREQS_HZ.length).fill(0);
   const pitches: number[] = [];
   let zcrAccum = 0;
@@ -757,7 +760,11 @@ export function extractVoiceprintVector(
     const rms = frameRms[fIdx] ?? 0;
     if (rms < activeThreshold) continue;
     const start = fIdx * hop;
-    const frame = samples.subarray(start, start + frameSize);
+    const rawFrame = samples.subarray(start, start + frameSize);
+    const frame = new Float32Array(rawFrame.length);
+    for (let i = 0; i < rawFrame.length; i += 1) {
+      frame[i] = Math.max(-1, Math.min(1, (rawFrame[i] ?? 0) * scaleFactor));
+    }
     activeCount += 1;
     rmsAccum += rms;
 

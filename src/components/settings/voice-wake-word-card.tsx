@@ -69,7 +69,14 @@ export function VoiceWakeWordCard({
   const [wakeStatus, setWakeStatus] = useState<WakeWordStatusKind>("idle");
   const [wakeReason, setWakeReason] = useState<string>("");
   const [lastHeard, setLastHeard] = useState<string>("");
+  const [debugRms, setDebugRms] = useState<number | null>(null);
+  const [debugMatch, setDebugMatch] = useState<{
+    score: number;
+    threshold: number;
+    matched: boolean;
+  } | null>(null);
   const lastHeardTimerRef = useRef<number | null>(null);
+  const debugRmsTimerRef = useRef<number | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const roastAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewBlobUrlsRef = useRef<Map<GeminiLiveVoiceName, string>>(new Map());
@@ -259,12 +266,43 @@ export function VoiceWakeWordCard({
       }
     };
     window.addEventListener("aura:wake-status", onWakeEvent);
+    const onVoiceDebug = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        rms?: number;
+        score?: number;
+        threshold?: number;
+        matched?: boolean;
+      }>).detail;
+      if (typeof detail?.rms === "number") {
+        setDebugRms(detail.rms);
+        if (debugRmsTimerRef.current !== null) {
+          window.clearTimeout(debugRmsTimerRef.current);
+        }
+        debugRmsTimerRef.current = window.setTimeout(() => setDebugRms(null), 2500);
+      }
+      if (
+        typeof detail?.score === "number" &&
+        typeof detail?.threshold === "number" &&
+        typeof detail?.matched === "boolean"
+      ) {
+        setDebugMatch({
+          score: detail.score,
+          threshold: detail.threshold,
+          matched: detail.matched,
+        });
+      }
+    };
+    window.addEventListener("aura:voice-debug", onVoiceDebug);
     return () => {
       cancelled = true;
       if (lastHeardTimerRef.current !== null) {
         window.clearTimeout(lastHeardTimerRef.current);
       }
+      if (debugRmsTimerRef.current !== null) {
+        window.clearTimeout(debugRmsTimerRef.current);
+      }
       window.removeEventListener("aura:wake-status", onWakeEvent);
+      window.removeEventListener("aura:voice-debug", onVoiceDebug);
     };
   }, [settings.wakeEnabled]);
 
@@ -574,7 +612,14 @@ export function VoiceWakeWordCard({
 
     const source = ctx.createMediaStreamSource(stream);
     const gainNode = ctx.createGain();
-    gainNode.gain.value = 1.8;
+    gainNode.gain.value = 2.0;
+
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -12;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 6;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.12;
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
@@ -623,7 +668,8 @@ export function VoiceWakeWordCard({
     };
 
     source.connect(gainNode);
-    gainNode.connect(analyser);
+    gainNode.connect(compressor);
+    compressor.connect(analyser);
     analyser.connect(processor);
     processor.connect(silentGain);
     silentGain.connect(ctx.destination);
@@ -637,6 +683,7 @@ export function VoiceWakeWordCard({
       try {
         processor.disconnect();
         analyser.disconnect();
+        compressor.disconnect();
         gainNode.disconnect();
         source.disconnect();
       } catch {
@@ -706,7 +753,7 @@ export function VoiceWakeWordCard({
     const prompts = [
       'Sample 1/3 (Normal voice): Say "Hey Aura" clearly…',
       'Sample 2/3 (Soft / low voice): Say "Hey Aura" quietly…',
-      'Sample 3/3 (Fast or different tone): Say "Hey Aura" your own way…',
+      'Sample 3/3 (Different tone / distance): Say "Hey Aura" your own way…',
     ];
 
     try {
@@ -1071,8 +1118,10 @@ export function VoiceWakeWordCard({
             </p>
             <p className="mt-0.5 text-[11px] text-muted">
               {settings.ownerVoiceprint
-                ? `Multi-tone voiceprint enrolled (${settings.ownerVoiceprints?.length ?? settings.voiceprintSampleCount} samples). Matches normal, soft, and varied tones.`
-                : "Record 3 varied samples (normal, soft/low, fast/different tone) so Aura recognizes you effortlessly."}
+                ? (settings.ownerVoiceprints?.length ?? settings.voiceprintSampleCount) < 3
+                  ? `Voiceprint enrolled (${settings.ownerVoiceprints?.length ?? settings.voiceprintSampleCount} sample) — tap Re-record to capture Normal, Soft & Distance tones.`
+                  : `Multi-tone voiceprint enrolled (${settings.ownerVoiceprints?.length ?? settings.voiceprintSampleCount} samples). Matches normal, soft, and varied tones.`
+                : "Record 3 varied samples (normal, soft/low, different tone/distance) so Aura recognizes you effortlessly."}
             </p>
           </div>
           <button
@@ -1193,6 +1242,15 @@ export function VoiceWakeWordCard({
             <span>Balanced (82%)</span>
             <span>Strict (92%)</span>
           </div>
+          {debugRms !== null || debugMatch !== null ? (
+            <p className="mt-1 text-[10.5px] font-mono text-muted">
+              {debugRms !== null ? `RMS: ${debugRms.toFixed(3)}` : ""}
+              {debugRms !== null && debugMatch !== null ? " · " : ""}
+              {debugMatch !== null
+                ? `Last match: ${Math.round(debugMatch.score * 100)}% (${debugMatch.matched ? "Pass" : "Blocked"} ≥ ${Math.round(debugMatch.threshold * 100)}%)`
+                : ""}
+            </p>
+          ) : null}
         </div>
       </div>
 
