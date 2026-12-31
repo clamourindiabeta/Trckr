@@ -66,19 +66,82 @@ export async function POST(request: Request) {
     );
   }
 
-  const { data, error } = await supabase.rpc("register_device", {
-    p_endpoint: endpoint,
-    p_p256dh: p256dh,
-    p_auth_key: authKey,
-    p_label: label,
-  });
+  const nowIso = new Date().toISOString();
+  let deviceId: unknown = null;
 
-  if (error) {
-    console.error("Push subscribe error:", error);
-    return NextResponse.json(
-      { error: error.message || "Could not save device subscription." },
-      { status: 500 },
-    );
+  // Check for an existing row first (including soft-deleted) so re-subscribing never hits 409 Conflict.
+  const { data: existingRow } = await supabase
+    .from("device_subscriptions")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("endpoint", endpoint)
+    .maybeSingle();
+
+  if (existingRow?.id) {
+    const { error: updateErr } = await supabase
+      .from("device_subscriptions")
+      .update({
+        p256dh,
+        auth_key: authKey,
+        device_label: label,
+        enabled: true,
+        deleted_at: null,
+        last_seen_at: nowIso,
+      })
+      .eq("id", existingRow.id)
+      .eq("user_id", user.id);
+
+    if (updateErr) {
+      console.error("Push subscribe update error:", updateErr);
+      return NextResponse.json(
+        { error: updateErr.message || "Could not update device subscription." },
+        { status: 500 },
+      );
+    }
+    deviceId = existingRow.id;
+  } else {
+    const { data, error } = await supabase.rpc("register_device", {
+      p_endpoint: endpoint,
+      p_p256dh: p256dh,
+      p_auth_key: authKey,
+      p_label: label,
+    });
+
+    if (error) {
+      const msg = (error.message || "").toLowerCase();
+      const isConflict =
+        error.code === "23505" || msg.includes("duplicate") || msg.includes("conflict");
+      if (isConflict) {
+        const { data: retryRow } = await supabase
+          .from("device_subscriptions")
+          .select("id")
+          .eq("endpoint", endpoint)
+          .maybeSingle();
+        if (retryRow?.id) {
+          await supabase
+            .from("device_subscriptions")
+            .update({
+              p256dh,
+              auth_key: authKey,
+              device_label: label,
+              enabled: true,
+              deleted_at: null,
+              last_seen_at: nowIso,
+            })
+            .eq("id", retryRow.id)
+            .eq("user_id", user.id);
+          deviceId = retryRow.id;
+        }
+      } else {
+        console.error("Push subscribe error:", error);
+        return NextResponse.json(
+          { error: error.message || "Could not save device subscription." },
+          { status: 500 },
+        );
+      }
+    } else {
+      deviceId = data;
+    }
   }
 
   // Auto-flip profiles.notification_preferences.push = true once subscribed.
@@ -107,5 +170,5 @@ export async function POST(request: Request) {
       .eq("user_id", user.id);
   }
 
-  return NextResponse.json({ ok: true, id: data, device_label: label });
+  return NextResponse.json({ ok: true, id: deviceId, device_label: label }, { status: 200 });
 }

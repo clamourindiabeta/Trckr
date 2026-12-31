@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { useEffect, useRef, useState } from "react";
 import type { WakeWordStatusEvent, WakeWordStatusKind } from "@/hooks/use-aura-wake-word";
 import { resolveApiUrl } from "@/lib/api-url";
+import { attachPcmCaptureNode } from "@/lib/audio-worklet-capture";
 import { saveVoiceSettingsAction } from "@/lib/data/profile-actions";
 import {
   AuraDeviceControl,
@@ -625,10 +626,6 @@ export function VoiceWakeWordCard({
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = 0.65;
 
-    const processor = ctx.createScriptProcessor(1024, 1, 1);
-    const silentGain = ctx.createGain();
-    silentGain.gain.value = 0;
-
     const chunks: Float32Array[] = [];
     const fallbackChunks: Float32Array[] = [];
     const timeData = new Float32Array(analyser.fftSize);
@@ -647,7 +644,7 @@ export function VoiceWakeWordCard({
       const normLevel = Math.min(1, (freqSum / Math.max(1, freqData.length)) / 95);
       setLevel(normLevel);
 
-      // Capture backup time-domain buffer in case ScriptProcessorNode is throttled on a WebView.
+      // Capture backup time-domain buffer in case audio capture is throttled on a WebView.
       analyser.getFloatTimeDomainData(timeData);
       const copy = new Float32Array(timeData.length);
       copy.set(timeData);
@@ -656,23 +653,23 @@ export function VoiceWakeWordCard({
       rafId = window.requestAnimationFrame(pumpMeter);
     };
 
-    processor.onaudioprocess = (ev) => {
-      if (finished) return;
-      const data = ev.inputBuffer.getChannelData(0);
-      const rms = measureSignalRms(data);
-      const targetGain = computeDynamicVoiceGain(rms);
-      gainNode.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
-      const copy = new Float32Array(data.length);
-      copy.set(data);
-      chunks.push(copy);
-    };
-
     source.connect(gainNode);
     gainNode.connect(compressor);
     compressor.connect(analyser);
-    analyser.connect(processor);
-    processor.connect(silentGain);
-    silentGain.connect(ctx.destination);
+    const pcmCapture = await attachPcmCaptureNode(
+      ctx,
+      analyser,
+      (data) => {
+        if (finished) return;
+        const rms = measureSignalRms(data);
+        const targetGain = computeDynamicVoiceGain(rms);
+        gainNode.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
+        const copy = new Float32Array(data.length);
+        copy.set(data);
+        chunks.push(copy);
+      },
+      () => finished,
+    );
     rafId = window.requestAnimationFrame(pumpMeter);
 
     const cleanup = () => {
@@ -681,7 +678,7 @@ export function VoiceWakeWordCard({
       window.clearTimeout(timerId);
       window.cancelAnimationFrame(rafId);
       try {
-        processor.disconnect();
+        pcmCapture.disconnect();
         analyser.disconnect();
         compressor.disconnect();
         gainNode.disconnect();

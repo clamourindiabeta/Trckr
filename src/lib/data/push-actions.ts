@@ -53,19 +53,79 @@ export async function registerDeviceAction(
       ? rawLabel.slice(0, 80)
       : formatBrowserDeviceLabel(rawLabel);
 
-  const { data, error } = await supabase.rpc("register_device", {
-    p_endpoint: endpoint,
-    p_p256dh: p256dh,
-    p_auth_key: authKey,
-    p_label: friendlyLabel,
-  });
+  const nowIso = new Date().toISOString();
+  let deviceId: string | undefined;
 
-  if (error) {
-    console.error("Push subscribe error:", error);
-    return {
-      ok: false,
-      error: error.message || mapNotificationDbError(error.message),
-    };
+  // Update existing device row cleanly (including soft-deleted rows) to prevent 409 conflicts.
+  const { data: existingRow } = await supabase
+    .from("device_subscriptions")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("endpoint", endpoint)
+    .maybeSingle();
+
+  if (existingRow?.id) {
+    const { error: updateErr } = await supabase
+      .from("device_subscriptions")
+      .update({
+        p256dh,
+        auth_key: authKey,
+        device_label: friendlyLabel,
+        enabled: true,
+        deleted_at: null,
+        last_seen_at: nowIso,
+      })
+      .eq("id", existingRow.id)
+      .eq("user_id", user.id);
+
+    if (updateErr) {
+      console.error("Push subscribe update error:", updateErr);
+      return { ok: false, error: mapNotificationDbError(updateErr.message) };
+    }
+    deviceId = existingRow.id;
+  } else {
+    const { data, error } = await supabase.rpc("register_device", {
+      p_endpoint: endpoint,
+      p_p256dh: p256dh,
+      p_auth_key: authKey,
+      p_label: friendlyLabel,
+    });
+
+    if (error) {
+      const msg = (error.message || "").toLowerCase();
+      const isConflict =
+        error.code === "23505" || msg.includes("duplicate") || msg.includes("conflict");
+      if (isConflict) {
+        const { data: retryRow } = await supabase
+          .from("device_subscriptions")
+          .select("id")
+          .eq("endpoint", endpoint)
+          .maybeSingle();
+        if (retryRow?.id) {
+          await supabase
+            .from("device_subscriptions")
+            .update({
+              p256dh,
+              auth_key: authKey,
+              device_label: friendlyLabel,
+              enabled: true,
+              deleted_at: null,
+              last_seen_at: nowIso,
+            })
+            .eq("id", retryRow.id)
+            .eq("user_id", user.id);
+          deviceId = retryRow.id;
+        }
+      } else {
+        console.error("Push subscribe error:", error);
+        return {
+          ok: false,
+          error: error.message || mapNotificationDbError(error.message),
+        };
+      }
+    } else if (typeof data === "string") {
+      deviceId = data;
+    }
   }
 
   // Auto-flip profiles.notification_preferences.push = true on successful subscription.
@@ -98,10 +158,7 @@ export async function registerDeviceAction(
   }
 
   revalidatePath("/settings");
-  return {
-    ok: true,
-    deviceId: typeof data === "string" ? data : undefined,
-  };
+  return { ok: true, deviceId };
 }
 
 /**

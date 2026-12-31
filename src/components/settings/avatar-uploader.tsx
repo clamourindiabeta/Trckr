@@ -103,7 +103,7 @@ export function AvatarUploader({
         .from("planner")
         .upload(storagePath, file, {
           contentType: file.type,
-          upsert: false,
+          upsert: true,
         });
 
       if (uploadError) {

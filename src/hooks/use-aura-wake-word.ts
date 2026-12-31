@@ -3,6 +3,10 @@
 import { Capacitor } from "@capacitor/core";
 import { useEffect, useRef } from "react";
 import {
+  attachPcmCaptureNode,
+  type PcmCaptureHandle,
+} from "@/lib/audio-worklet-capture";
+import {
   checkMicrophonePermission,
   isSecureMicContext,
   readAuraLiveEnabled,
@@ -229,7 +233,7 @@ export function useAuraWakeWord({
     let audioStream: MediaStream | null = null;
     let gainNode: GainNode | null = null;
     let compressorNode: DynamicsCompressorNode | null = null;
-    let processor: ScriptProcessorNode | null = null;
+    let pcmCapture: PcmCaptureHandle | null = null;
     let sourceNode: MediaStreamAudioSourceNode | null = null;
     let ringBuffer: Float32Array | null = null;
     let ringWrite = 0;
@@ -298,37 +302,33 @@ export function useAuraWakeWord({
         compressorNode.ratio.value = 6;
         compressorNode.attack.value = 0.003;
         compressorNode.release.value = 0.12;
-        processor = audioCtx.createScriptProcessor(1024, 1, 1);
-        const silentGain = audioCtx.createGain();
-        silentGain.gain.value = 0;
-
-        processor.onaudioprocess = (ev) => {
-          if (!ringBuffer || cancelled) return;
-          const input = ev.inputBuffer.getChannelData(0);
-          const rms = measureSignalRms(input);
-          if (gainNode && audioCtx) {
-            const targetGain = computeDynamicVoiceGain(rms);
-            gainNode.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.08);
-          }
-          if (rms >= 0.004) {
-            const nowMs = Date.now();
-            if (nowMs - lastDebugEmitMs >= 250) {
-              lastDebugEmitMs = nowMs;
-              emitVoiceDebug({ rms: Number(rms.toFixed(4)) });
-            }
-          }
-          for (let i = 0; i < input.length; i += 1) {
-            ringBuffer[ringWrite] = input[i] ?? 0;
-            ringWrite = (ringWrite + 1) % ringBuffer.length;
-          }
-          ringFilled = Math.min(ringBuffer.length, ringFilled + input.length);
-        };
-
         sourceNode.connect(gainNode);
         gainNode.connect(compressorNode);
-        compressorNode.connect(processor);
-        processor.connect(silentGain);
-        silentGain.connect(audioCtx.destination);
+        pcmCapture = await attachPcmCaptureNode(
+          audioCtx,
+          compressorNode,
+          (input) => {
+            if (!ringBuffer || cancelled) return;
+            const rms = measureSignalRms(input);
+            if (gainNode && audioCtx) {
+              const targetGain = computeDynamicVoiceGain(rms);
+              gainNode.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.08);
+            }
+            if (rms >= 0.004) {
+              const nowMs = Date.now();
+              if (nowMs - lastDebugEmitMs >= 250) {
+                lastDebugEmitMs = nowMs;
+                emitVoiceDebug({ rms: Number(rms.toFixed(4)) });
+              }
+            }
+            for (let i = 0; i < input.length; i += 1) {
+              ringBuffer[ringWrite] = input[i] ?? 0;
+              ringWrite = (ringWrite + 1) % ringBuffer.length;
+            }
+            ringFilled = Math.min(ringBuffer.length, ringFilled + input.length);
+          },
+          () => cancelled,
+        );
         if (audioCtx.state === "suspended") {
           void audioCtx.resume().catch(() => undefined);
         }
@@ -341,14 +341,14 @@ export function useAuraWakeWord({
 
     const stopRollingAudio = () => {
       try {
-        processor?.disconnect();
+        pcmCapture?.disconnect();
         compressorNode?.disconnect();
         gainNode?.disconnect();
         sourceNode?.disconnect();
       } catch {
         // Ignore.
       }
-      processor = null;
+      pcmCapture = null;
       compressorNode = null;
       gainNode = null;
       sourceNode = null;

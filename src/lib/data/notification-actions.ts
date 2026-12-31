@@ -55,7 +55,28 @@ export async function createReminderAction(
 
     const { data: existing } = await dupQuery.maybeSingle();
     if (existing) {
-      return { ok: false, error: "That reminder is already scheduled." };
+      const { data: updated, error: updateErr } = await supabase
+        .from("reminders")
+        .update({
+          enabled: payload.enabled,
+          next_fire_at: payload.next_fire_at,
+          deleted_at: null,
+        })
+        .eq("id", existing.id)
+        .eq("user_id", user.id)
+        .select(REMINDER_SELECT_COLUMNS)
+        .single();
+
+      if (updateErr || !updated) {
+        return {
+          ok: false,
+          error: updateErr
+            ? mapNotificationDbError(updateErr.message)
+            : "Could not update this reminder.",
+        };
+      }
+      revalidatePath("/settings");
+      return { ok: true, reminder: updated as unknown as Reminder };
     }
   }
 
