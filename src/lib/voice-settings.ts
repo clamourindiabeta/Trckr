@@ -422,9 +422,49 @@ function slidingWindowFuzzyMatch(
   return false;
 }
 
+const JARVIS_ALIASES: ReadonlyArray<string> = [
+  "jarvis",
+  "jarvish",
+  "jarves",
+  "hi service",
+  "hey service",
+];
+
+const WAKE_FILLER_WORDS = new Set<string>([
+  "hey",
+  "hay",
+  "hi",
+  "hello",
+  "ok",
+  "okay",
+  "yo",
+  "the",
+  "i",
+  "feel",
+  "wake",
+  "up",
+  "a",
+  "an",
+  "to",
+  "my",
+  "me",
+  "please",
+]);
+
+function extractCoreKeywords(target: string): string[] {
+  const words = target.split(" ").filter(Boolean);
+  const meaningful = words.filter((w) => w.length >= 3 && !WAKE_FILLER_WORDS.has(w));
+  return Array.from(new Set(meaningful));
+}
+
+function hasWordBoundaryMatch(normalizedTranscript: string, keyword: string): boolean {
+  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`).test(normalizedTranscript);
+}
+
 /**
- * Fast, phonetic-alias + Levenshtein fuzzy wake-phrase matcher against the user's
- * enabled phrases. Works on interim transcripts and ignores punctuation/curly quotes.
+ * Fast, keyword-anywhere + phonetic-alias + Levenshtein fuzzy wake-phrase matcher
+ * against the user's enabled phrases. Works on interim transcripts and ignores punctuation.
  */
 export function matchConfiguredWakePhrase(
   transcript: string,
@@ -439,12 +479,19 @@ export function matchConfiguredWakePhrase(
     const target = normalizePhraseText(item.phrase);
     if (!target) continue;
 
-    // 1. Direct substring match (fastest path).
+    // 1. Direct substring match anywhere in utterance (fastest path).
     if (normalized.includes(target)) return item.phrase;
 
-    // 2. Phonetic alias checks for Aura's default phrases.
-    if (target === "hey aura") {
+    // 2. Phonetic alias checks for Aura & Jarvis phrases.
+    if (target === "hey aura" || target.includes("aura")) {
       if (HEY_AURA_ALIASES.some((alias) => normalized.includes(alias))) {
+        return item.phrase;
+      }
+      if (
+        hasWordBoundaryMatch(normalized, "aura") ||
+        hasWordBoundaryMatch(normalized, "ora") ||
+        hasWordBoundaryMatch(normalized, "laura")
+      ) {
         return item.phrase;
       }
     }
@@ -453,9 +500,26 @@ export function matchConfiguredWakePhrase(
         return item.phrase;
       }
     }
+    if (target.includes("jarvis")) {
+      if (JARVIS_ALIASES.some((alias) => normalized.includes(alias))) {
+        return item.phrase;
+      }
+    }
 
-    // 3. Sliding-window Levenshtein fuzzy match (similarity >= 0.75) for accents & styles.
-    if (slidingWindowFuzzyMatch(transcriptWords, target, 0.75)) {
+    // 3. Single-word core keywords extracted from enabled phrases (e.g., "hi jarvis" → "jarvis").
+    const coreKeywords = extractCoreKeywords(target);
+    for (const kw of coreKeywords) {
+      if (hasWordBoundaryMatch(normalized, kw)) {
+        return item.phrase;
+      }
+      // Fuzzy check individual words against core keyword (similarity >= 0.78).
+      if (kw.length >= 4 && slidingWindowFuzzyMatch(transcriptWords, kw, 0.78)) {
+        return item.phrase;
+      }
+    }
+
+    // 4. Sliding-window Levenshtein fuzzy match (similarity >= 0.78) for full phrases.
+    if (slidingWindowFuzzyMatch(transcriptWords, target, 0.78)) {
       return item.phrase;
     }
   }
@@ -810,12 +874,38 @@ export async function playVoiceTextWithFallback(
     // Ignore.
   }
 
+  // Safety watchdog guarantees onEnd fires even if browser/WebView drops audio callbacks.
+  let settled = false;
+  const watchdogId = window.setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    clearExclusiveRoastAbort(abortController);
+    opts?.onEnd?.();
+  }, 12_000);
+
+  const safeEnd = () => {
+    if (settled) return;
+    settled = true;
+    window.clearTimeout(watchdogId);
+    clearExclusiveRoastAbort(abortController);
+    opts?.onEnd?.();
+  };
+
+  const safeError = (reason: string) => {
+    if (settled) return;
+    settled = true;
+    window.clearTimeout(watchdogId);
+    clearExclusiveRoastAbort(abortController);
+    opts?.onError?.(reason);
+  };
+
   // Pre-warmed shared AudioContext (resumed on first tap in the app).
   const audioCtx = opts?.audioCtx ?? (await resumeSharedAudioContext());
 
   // 1. Check local cache FIRST — instant zero-network playback!
   const cached = await getCachedRoastAudio(voiceName, clean);
   if (abortController.signal.aborted) {
+    window.clearTimeout(watchdogId);
     return "failed";
   }
   if (cached) {
@@ -823,14 +913,8 @@ export async function playVoiceTextWithFallback(
       audioCtx,
       audioRef: opts?.audioRef,
       onStart: opts?.onStart,
-      onEnd: () => {
-        clearExclusiveRoastAbort(abortController);
-        opts?.onEnd?.();
-      },
-      onError: (err) => {
-        clearExclusiveRoastAbort(abortController);
-        opts?.onError?.(err);
-      },
+      onEnd: safeEnd,
+      onError: safeError,
     });
     if (ok) return "cache";
   }
@@ -872,6 +956,7 @@ export async function playVoiceTextWithFallback(
   });
 
   if (abortController.signal.aborted) {
+    window.clearTimeout(watchdogId);
     return "failed";
   }
 
@@ -882,14 +967,8 @@ export async function playVoiceTextWithFallback(
         audioCtx,
         audioRef: opts?.audioRef,
         onStart: opts?.onStart,
-        onEnd: () => {
-          clearExclusiveRoastAbort(abortController);
-          opts?.onEnd?.();
-        },
-        onError: (err) => {
-          clearExclusiveRoastAbort(abortController);
-          opts?.onError?.(err);
-        },
+        onEnd: safeEnd,
+        onError: safeError,
       });
       if (ok) return "tts";
     }
@@ -901,31 +980,18 @@ export async function playVoiceTextWithFallback(
     lang: localLang,
     rate: preset.rate,
     pitch: preset.pitch,
-    onEnd: () => {
-      clearExclusiveRoastAbort(abortController);
-      opts?.onEnd?.();
-    },
-    onError: () => {
-      clearExclusiveRoastAbort(abortController);
-      opts?.onError?.("Could not speak phrase.");
-    },
+    onEnd: safeEnd,
+    onError: () => safeError("Could not speak phrase."),
   });
   if (nativeOk) return "native-tts";
 
   const webOk = speakWithSelectedVoice(clean, voiceName, {
-    onEnd: () => {
-      clearExclusiveRoastAbort(abortController);
-      opts?.onEnd?.();
-    },
-    onError: () => {
-      clearExclusiveRoastAbort(abortController);
-      opts?.onError?.("Could not speak phrase.");
-    },
+    onEnd: safeEnd,
+    onError: () => safeError("Could not speak phrase."),
   });
   if (webOk) return "speech-synthesis";
 
-  clearExclusiveRoastAbort(abortController);
-  opts?.onError?.("Audio playback unavailable.");
+  safeError("Audio playback unavailable.");
   return "failed";
 }
 

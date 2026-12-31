@@ -76,7 +76,23 @@ const ROLLING_WINDOW_SECONDS = 2.4;
 const TRIGGER_COOLDOWN_MS = 1500;
 const RESTART_DELAY_MS = 180;
 const NATIVE_RESTART_DELAY_MS = 200;
+const HEARTBEAT_INTERVAL_MS = 3000;
+const STUCK_PAUSE_WATCHDOG_MS = 12_000;
+const MIC_GRANTED_STORAGE_KEY = "micPermissionGranted";
 const NETWORK_BACKOFF_MS: ReadonlyArray<number> = [500, 1500, 3000, 5000];
+
+function setMicPermissionHint(granted: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (granted) {
+      window.localStorage.setItem(MIC_GRANTED_STORAGE_KEY, "true");
+    } else {
+      window.localStorage.removeItem(MIC_GRANTED_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 // Global singleton guard so React Strict Mode, fast navigation, or double mounts
 // never leave two SpeechRecognition instances fighting over the microphone.
@@ -182,10 +198,31 @@ export function useAuraWakeWord({
     let cancelled = false;
     let rec: SpeechRecognitionLike | null = null;
     let restartTimer: number | null = null;
+    let pauseWatchdogTimer: number | null = null;
+    let heartbeatTimer: number | null = null;
     let lastTriggerMs = 0;
     let networkRetryCount = 0;
     let waitingForOnline = false;
     let waitingForGesture = false;
+    let pausedByMatch = false;
+
+    const clearPauseWatchdog = () => {
+      if (pauseWatchdogTimer !== null) {
+        window.clearTimeout(pauseWatchdogTimer);
+        pauseWatchdogTimer = null;
+      }
+    };
+
+    const armPauseWatchdog = (resumeFn: () => void) => {
+      clearPauseWatchdog();
+      pausedByMatch = true;
+      pauseWatchdogTimer = window.setTimeout(() => {
+        pauseWatchdogTimer = null;
+        if (cancelled) return;
+        pausedByMatch = false;
+        resumeFn();
+      }, STUCK_PAUSE_WATCHDOG_MS);
+    };
 
     // Rolling PCM ring buffer populated only when Owner Voice Lock is enabled.
     let audioCtx: AudioContext | null = null;
@@ -474,8 +511,15 @@ export function useAuraWakeWord({
 
       const cleanupAllNative = () => {
         cancelled = true;
+        clearPauseWatchdog();
+        if (heartbeatTimer !== null) {
+          window.clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
         if (onOnlineNative) window.removeEventListener("online", onOnlineNative);
         if (onOfflineNative) window.removeEventListener("offline", onOfflineNative);
+        window.removeEventListener("visibilitychange", onResumeNative);
+        window.removeEventListener("focus", onResumeNative);
         stopNative();
         stopRollingAudio();
         if (activeGlobalCleanup === cleanupAllNative) {
@@ -483,6 +527,22 @@ export function useAuraWakeWord({
         }
       };
       activeGlobalCleanup = cleanupAllNative;
+
+      const onResumeNative = () => {
+        if (cancelled) return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        // Never stay stuck paused after returning to foreground when no call is active.
+        if (pausedByMatch || matchedAndPaused) {
+          clearPauseWatchdog();
+          pausedByMatch = false;
+          matchedAndPaused = false;
+          void startNativeListen();
+        } else if (!nativeActive && !waitingForOnline) {
+          void startNativeListen();
+        }
+      };
+      window.addEventListener("visibilitychange", onResumeNative);
+      window.addEventListener("focus", onResumeNative);
 
       onOnlineNative = () => {
         if (cancelled || matchedAndPaused) return;
@@ -518,15 +578,22 @@ export function useAuraWakeWord({
             return;
           }
 
-          const perm = await nativePlugin.requestPermissions();
+          // Check existing permission FIRST so we never re-prompt when already granted.
+          let perm = await nativePlugin.checkPermissions();
           if (cancelled) return;
           if (perm.speechRecognition !== "granted") {
+            perm = await nativePlugin.requestPermissions();
+            if (cancelled) return;
+          }
+          if (perm.speechRecognition !== "granted") {
+            setMicPermissionHint(false);
             emitWakeStatus({
               status: "mic-denied",
               reason: "Microphone permission denied in Android settings.",
             });
             return;
           }
+          setMicPermissionHint(true);
 
           // Start optional quiet-voice PCM buffer only if Owner Voice Lock is ON.
           if (needsAudioBuffer) {
@@ -541,6 +608,10 @@ export function useAuraWakeWord({
             handleWakeCandidates(matches, "Listening (native Android)...", () => {
               matchedAndPaused = true;
               stopNative();
+              armPauseWatchdog(() => {
+                matchedAndPaused = false;
+                void startNativeListen();
+              });
             });
           });
 
@@ -561,6 +632,14 @@ export function useAuraWakeWord({
               }
             }
           });
+
+          // 3s heartbeat watchdog keeps native listening alive if Android drops it silently.
+          heartbeatTimer = window.setInterval(() => {
+            if (cancelled || matchedAndPaused || pausedByMatch || waitingForOnline) return;
+            if (!nativeActive && restartTimer === null) {
+              void startNativeListen();
+            }
+          }, HEARTBEAT_INTERVAL_MS);
 
           await startNativeListen();
         } catch (err) {
@@ -656,10 +735,29 @@ export function useAuraWakeWord({
       emitWakeStatus({ status: "restarting", reason: "Offline — waiting to reconnect" });
     };
 
+    const onResumeWeb = () => {
+      if (cancelled) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (pausedByMatch) {
+        clearPauseWatchdog();
+        pausedByMatch = false;
+      }
+      if (!rec && !waitingForOnline && !waitingForGesture) {
+        startRec();
+      }
+    };
+
     const cleanupAllWeb = () => {
       cancelled = true;
+      clearPauseWatchdog();
+      if (heartbeatTimer !== null) {
+        window.clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
       window.removeEventListener("online", onOnlineWeb);
       window.removeEventListener("offline", onOfflineWeb);
+      window.removeEventListener("visibilitychange", onResumeWeb);
+      window.removeEventListener("focus", onResumeWeb);
       window.removeEventListener("pointerdown", onGestureRetry);
       window.removeEventListener("touchstart", onGestureRetry);
       window.removeEventListener("keydown", onGestureRetry);
@@ -673,6 +771,8 @@ export function useAuraWakeWord({
 
     window.addEventListener("online", onOnlineWeb);
     window.addEventListener("offline", onOfflineWeb);
+    window.addEventListener("visibilitychange", onResumeWeb);
+    window.addEventListener("focus", onResumeWeb);
     window.addEventListener("pointerdown", onGestureRetry, { passive: true });
     window.addEventListener("touchstart", onGestureRetry, { passive: true });
     window.addEventListener("keydown", onGestureRetry, { passive: true });
@@ -697,6 +797,9 @@ export function useAuraWakeWord({
           networkRetryCount = 0;
           waitingForOnline = false;
           waitingForGesture = false;
+          pausedByMatch = false;
+          clearPauseWatchdog();
+          setMicPermissionHint(true);
           emitWakeStatus({ status: "listening" });
         };
 
@@ -713,7 +816,12 @@ export function useAuraWakeWord({
               if (t) candidates.push(t);
             }
             if (candidates.length === 0) continue;
-            const matched = handleWakeCandidates(candidates, undefined, stopRec);
+            const matched = handleWakeCandidates(candidates, undefined, () => {
+              stopRec();
+              armPauseWatchdog(() => {
+                startRec();
+              });
+            });
             if (matched) return;
           }
         };
@@ -766,7 +874,28 @@ export function useAuraWakeWord({
       }
     };
 
-    void startRollingAudio();
+    // 3s heartbeat watchdog ensures web listener auto-resumes if stopped silently.
+    heartbeatTimer = window.setInterval(() => {
+      if (cancelled || pausedByMatch || waitingForOnline || waitingForGesture) return;
+      if (!rec && restartTimer === null) {
+        startRec();
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+
+    void checkMicrophonePermission()
+      .then((perm) => {
+        if (cancelled) return;
+        if (perm === "granted") {
+          setMicPermissionHint(true);
+          void startRollingAudio();
+        } else if (perm === "denied") {
+          setMicPermissionHint(false);
+          emitWakeStatus({ status: "mic-denied", reason: "Microphone denied" });
+        }
+      })
+      .catch(() => {
+        void startRollingAudio();
+      });
     startRec();
 
     return cleanupAllWeb;

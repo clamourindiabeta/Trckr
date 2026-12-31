@@ -59,6 +59,23 @@ describe("voice settings & speaker verification", () => {
       ]),
     ).toBe("wake up aura");
     expect(
+      matchConfiguredWakePhrase("hi jarvis", [
+        { id: "j1", phrase: "jarvis", enabled: true },
+      ]),
+    ).toBe("jarvis");
+    expect(
+      matchConfiguredWakePhrase("jarvis open whatsapp", [
+        { id: "j1", phrase: "hey jarvis", enabled: true },
+      ]),
+    ).toBe("hey jarvis");
+    expect(
+      matchConfiguredWakePhrase("hi service", [
+        { id: "j1", phrase: "jarvis", enabled: true },
+      ]),
+    ).toBe("jarvis");
+    expect(matchConfiguredWakePhrase("aura", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
+    expect(matchConfiguredWakePhrase("hey aura what's my schedule", DEFAULT_WAKE_PHRASES)).toBe("hey aura");
+    expect(
       matchConfiguredWakePhrase("hey aura", [
         { id: "c1", phrase: "hey aura", enabled: false },
       ]),

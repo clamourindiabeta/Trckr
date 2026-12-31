@@ -924,8 +924,16 @@ export function VoiceWakeWordCard({
                       onNotify("Speech recognition is unavailable on this device.", "error");
                       return;
                     }
-                    const perm = await SpeechRecognition.requestPermissions();
+                    let perm = await SpeechRecognition.checkPermissions();
                     if (perm.speechRecognition !== "granted") {
+                      perm = await SpeechRecognition.requestPermissions();
+                    }
+                    if (perm.speechRecognition !== "granted") {
+                      try {
+                        window.localStorage.removeItem("micPermissionGranted");
+                      } catch {
+                        // Ignore storage error.
+                      }
                       setWakeStatus(
                         perm.speechRecognition === "denied" ? "mic-denied" : "mic-required",
                       );
@@ -937,6 +945,11 @@ export function VoiceWakeWordCard({
                       onNotify("Allow microphone access to enable Wake Word.", "error");
                       return;
                     }
+                    try {
+                      window.localStorage.setItem("micPermissionGranted", "true");
+                    } catch {
+                      // Ignore storage error.
+                    }
                     setWakeStatus("listening");
                     setWakeReason("Listening (native Android)...");
                   } catch (err) {
@@ -947,14 +960,27 @@ export function VoiceWakeWordCard({
                     return;
                   }
                 } else {
-                  const perm = await requestMicrophonePermission();
+                  let perm = await checkMicrophonePermission().catch(() => "prompt" as const);
                   if (perm !== "granted") {
+                    perm = await requestMicrophonePermission();
+                  }
+                  if (perm !== "granted") {
+                    try {
+                      window.localStorage.removeItem("micPermissionGranted");
+                    } catch {
+                      // Ignore storage error.
+                    }
                     setWakeStatus(perm === "denied" ? "mic-denied" : "mic-required");
                     setWakeReason(
                       perm === "denied" ? "Microphone denied" : "Mic permission required",
                     );
                     onNotify("Allow microphone access to enable Wake Word.", "error");
                     return;
+                  }
+                  try {
+                    window.localStorage.setItem("micPermissionGranted", "true");
+                  } catch {
+                    // Ignore storage error.
                   }
                 }
               }

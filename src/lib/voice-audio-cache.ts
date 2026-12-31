@@ -284,10 +284,48 @@ export async function playCachedAudioEntry(
   audio.load();
   if (opts?.audioRef) opts.audioRef.current = audio;
 
-  audio.onended = () => opts?.onEnd?.();
-  audio.onerror = () => opts?.onError?.("Could not decode cached audio clip.");
+  let settled = false;
+  let watchdogId = 0;
+
+  const clearWatchdog = () => {
+    if (watchdogId) {
+      window.clearTimeout(watchdogId);
+      watchdogId = 0;
+    }
+  };
+
+  const finishEnd = () => {
+    if (settled) return;
+    settled = true;
+    clearWatchdog();
+    opts?.onEnd?.();
+  };
+
+  const finishError = (reason: string) => {
+    if (settled) return;
+    settled = true;
+    clearWatchdog();
+    opts?.onError?.(reason);
+  };
+
+  const armWatchdog = (ms: number) => {
+    clearWatchdog();
+    watchdogId = window.setTimeout(() => {
+      finishEnd();
+    }, Math.max(4000, ms));
+  };
+
+  audio.onloadedmetadata = () => {
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      armWatchdog(Math.round(audio.duration * 1000) + 1500);
+    }
+  };
+  audio.onended = finishEnd;
+  audio.onerror = () => finishError("Could not decode cached audio clip.");
 
   opts?.onStart?.();
+  armWatchdog(12_000);
+
   try {
     await audio.play();
     return true;
@@ -300,16 +338,18 @@ export async function playCachedAudioEntry(
           await ctx.resume().catch(() => undefined);
         }
         const decoded = await ctx.decodeAudioData(entry.buffer.slice(0));
+        armWatchdog(Math.round(decoded.duration * 1000) + 1500);
         const source = ctx.createBufferSource();
         source.buffer = decoded;
         source.connect(ctx.destination);
-        source.onended = () => opts?.onEnd?.();
+        source.onended = finishEnd;
         source.start(0);
         return true;
       } catch {
         // Fall through.
       }
     }
+    clearWatchdog();
     return false;
   }
 }
@@ -334,9 +374,24 @@ export async function speakOnDeviceFast(
   if (!clean) return false;
 
   if (Capacitor.isNativePlatform()) {
+    let settled = false;
+    let watchdogId = 0;
+    const finishEnd = () => {
+      if (settled) return;
+      settled = true;
+      if (watchdogId) window.clearTimeout(watchdogId);
+      opts?.onEnd?.();
+    };
+    const finishErr = () => {
+      if (settled) return;
+      settled = true;
+      if (watchdogId) window.clearTimeout(watchdogId);
+      opts?.onError?.();
+    };
     try {
       const { TextToSpeech } = await import("@capacitor-community/text-to-speech");
       await TextToSpeech.stop().catch(() => undefined);
+      watchdogId = window.setTimeout(finishEnd, 12_000);
       void TextToSpeech.speak({
         text: clean,
         lang: opts?.lang || "en-IN",
@@ -345,10 +400,14 @@ export async function speakOnDeviceFast(
         volume: 1.0,
         queueStrategy: 0,
       })
-        .then(() => opts?.onEnd?.())
-        .catch(() => opts?.onError?.());
+        .then(finishEnd)
+        .catch(finishErr)
+        .finally(() => {
+          if (watchdogId) window.clearTimeout(watchdogId);
+        });
       return true;
     } catch {
+      if (watchdogId) window.clearTimeout(watchdogId);
       // Fall through to browser speechSynthesis just in case.
     }
   }
